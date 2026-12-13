@@ -264,15 +264,14 @@ final class PublicReleaseResultMappingTest extends TestCase {
 
 	/** @return iterable<string, array{string, ?int, string}> */
 	public static function unmapped_inspection_failures(): iterable {
-		yield 'operation failed' => array( 'operation_failed', null, 'complete' );
-		yield 'runtime not ready' => array( 'runtime_not_ready', null, 'not_applicable' );
 		yield 'unknown code' => array( 'a_future_failure_code', null, 'complete' );
 		yield 'release unavailable with a retry delay' => array( 'release_unavailable', 5, 'complete' );
-		yield 'release unavailable with failed cleanup' => array( 'release_unavailable', null, 'failed' );
+		yield 'operation failed with a retry delay' => array( 'operation_failed', 5, 'complete' );
+		yield 'cleanup failed with a retry delay' => array( 'cleanup_failed', 5, 'failed' );
 	}
 
 	#[DataProvider( 'unmapped_inspection_failures' )]
-	public function test_inspection_keeps_other_failures_as_a_bad_gateway( string $code, ?int $retry_after, string $cleanup ): void {
+	public function test_inspection_keeps_malformed_or_unknown_failures_as_a_bad_gateway( string $code, ?int $retry_after, string $cleanup ): void {
 		$result                = $this->envelope( false, $code, null, $cleanup );
 		$result['retry_after'] = $retry_after;
 		$provider              = $this->provider( new PublicReleaseSourceFixture( $this->listing(), $result, array() ) );
@@ -281,6 +280,79 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		$this->expectExceptionCode( 502 );
 		$this->expectExceptionMessage( 'GitHub could not inspect the selected release.' );
 		$provider->inspect_release( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), '42', 'v1.2.3', 'stable' );
+	}
+
+	public function test_inspection_preserves_terminal_cleanup_failed_rejection(): void {
+		$repository = new RepositoryReference( 'owner/example', '123456789', false, null );
+		$cases      = array(
+			'cleanup_failed five-key'         => $this->envelope( false, 'cleanup_failed', null, 'failed' ),
+			'cleanup_failed six-key null'     => $this->envelope( false, 'cleanup_failed', null, 'failed' ) + array( 'rejections' => null ),
+			'cleanup_failed complete cleanup' => $this->envelope( false, 'cleanup_failed', null, 'complete' ),
+			'release_unavailable failed'      => $this->envelope( false, 'release_unavailable', null, 'failed' ),
+			'package_incompatible failed'     => $this->envelope( false, 'package_incompatible', null, 'failed' ) + array(
+				'rejections' => array(
+					array(
+						'reason' => 'digest_missing',
+						'detail' => null,
+					),
+				),
+			),
+		);
+
+		foreach ( $cases as $label => $envelope ) {
+			$provider = $this->provider( new PublicReleaseSourceFixture( $this->listing(), $envelope, array() ) );
+			try {
+				$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+				self::fail( 'Failed cleanup (' . $label . ') must throw RepositoryReleaseRejected.' );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( 'cleanup_failed', $rejection->primary_reason(), $label );
+				self::assertSame( array( 'cleanup_failed' ), $rejection->reasons(), $label );
+			}
+		}
+
+		// A malformed success envelope claiming cleanup_status => failed stays a 502 protocol failure.
+		$malformed = $this->envelope( true, 'release_inspected', $this->facts(), 'failed' );
+		try {
+			$this->provider( new PublicReleaseSourceFixture( $this->listing(), $malformed, array() ) )
+				->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			self::fail( 'A malformed success envelope with failed cleanup must fail closed as 502.' );
+		} catch ( \RuntimeException $failure ) {
+			self::assertNotInstanceOf( RepositoryReleaseRejected::class, $failure );
+			self::assertSame( 502, $failure->getCode() );
+		}
+	}
+
+	public function test_operational_failure_envelopes_throw_provider_request_failed_across_inspection_and_acquisition(): void {
+		$repository  = new RepositoryReference( 'owner/example', '123456789', false, null );
+		$fingerprint = 'v2:' . str_repeat( 'b', 64 );
+		$codes       = array( 'operation_failed', 'provider_unavailable', 'runtime_not_ready', 'runtime_unavailable' );
+
+		foreach ( $codes as $code ) {
+			foreach ( array( 'not_applicable', 'complete' ) as $cleanup ) {
+				$envelope = $this->envelope( false, $code, null, $cleanup );
+				$provider = $this->provider( new PublicReleaseSourceFixture( $this->listing(), $envelope, $envelope ) );
+
+				foreach ( array( 'inspect', 'acquire', 'acquire_one_shot' ) as $operation ) {
+					try {
+						if ( 'inspect' === $operation ) {
+							$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+						} elseif ( 'acquire' === $operation ) {
+							$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
+						} else {
+							$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+						}
+						self::fail( 'Operational envelope ' . $code . ' must throw ProviderRequestFailed for ' . $operation . '.' );
+					} catch ( ProviderRequestFailed $failure ) {
+						$carried = ProviderFailure::carried( $failure );
+						self::assertNotNull( $carried, $code . ':' . $operation );
+						self::assertSame( 'transport_other', $carried->reason, $code . ':' . $operation );
+						self::assertNull( $carried->http_status, $code . ':' . $operation );
+						self::assertNull( $carried->retry_after, $code . ':' . $operation );
+						self::assertSame( 'release_updater.' . $code, $carried->source_code, $code . ':' . $operation );
+					}
+				}
+			}
+		}
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override requires this exact name.
@@ -388,10 +460,14 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			'cleanup_failed'                => 'GitHub release listing cleanup failed.',
 		);
 		$read_reasons = array(
-			'filesystem_unsupported'        => 'site_filesystem_unsupported',
-			'credential_unavailable'        => 'credential_missing',
-			'repository_access_unavailable' => 'repository_not_found_or_no_access',
-			'rate_limited'                  => 'rate_limited',
+			'filesystem_unsupported'        => array( 'site_filesystem_unsupported', null ),
+			'credential_unavailable'        => array( 'credential_missing', null ),
+			'repository_access_unavailable' => array( 'repository_not_found_or_no_access', null ),
+			'rate_limited'                  => array( 'rate_limited', 'release_updater.rate_limited' ),
+			'operation_failed'              => array( 'transport_other', 'release_updater.operation_failed' ),
+			'provider_unavailable'          => array( 'transport_other', 'release_updater.provider_unavailable' ),
+			'runtime_not_ready'             => array( 'transport_other', 'release_updater.runtime_not_ready' ),
+			'runtime_unavailable'           => array( 'transport_other', 'release_updater.runtime_unavailable' ),
 		);
 		foreach ( $messages as $code => $message ) {
 			$result = $this->envelope( false, $code, null );
@@ -405,7 +481,9 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			} catch ( \RuntimeException $failure ) {
 				if ( isset( $read_reasons[ $code ] ) ) {
 					self::assertInstanceOf( ProviderRequestFailed::class, $failure, $code );
-					self::assertSame( $read_reasons[ $code ], $failure->failure->reason, $code );
+					self::assertSame( $read_reasons[ $code ][0], $failure->failure->reason, $code );
+					self::assertSame( $read_reasons[ $code ][1], $failure->failure->source_code, $code );
+					self::assertNull( $failure->failure->http_status, $code );
 				} else {
 					self::assertNotInstanceOf( ProviderRequestFailed::class, $failure, $code );
 					self::assertSame( $message, $failure->getMessage(), $code );

@@ -559,7 +559,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 * local credential failures on `ProviderRequestFailed`.
 	 *
 	 * @throws InvalidArgumentException  When repository identity configuration is missing.
-	 * @throws RepositoryReleaseRejected When the release is invalid, deleted, changed, or incompatible.
+	 * @throws RepositoryReleaseRejected When the release is invalid, deleted, changed, incompatible, or temporary artifact cleanup fails.
 	 * @throws ProviderRequestFailed     When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
 	 * @throws RuntimeException          When the operation guard aborts, the registrar/source is incompatible, or inspection evidence is invalid.
 	 */
@@ -603,6 +603,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			$this->assert_operation?->__invoke();
 		}
 		[ $result, $rejections ] = $this->without_rejections( $result );
+		if ( $this->cleanup_failed( $result ) || $this->failure( $result, 'inspect', 'cleanup_failed' ) ) {
+			throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
+		}
 		if ( null !== $credential_failure && $this->failure( $result, 'inspect', 'credential_unavailable' ) ) {
 			$this->release_credential_unavailable( $credential_failure );
 		}
@@ -776,7 +779,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			$this->assert_operation_for_acquisition( $result );
 		}
 		[ $result, $rejections ] = $this->without_rejections( $result );
-		if ( is_array( $result ) && 'failed' === ( $result['cleanup_status'] ?? null ) ) {
+		if ( $this->cleanup_failed( $result ) || $this->failure( $result, 'acquire', 'cleanup_failed' ) ) {
 			throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 		}
 		if ( null !== $credential_failure && $this->failure( $result, 'acquire', 'credential_unavailable' ) ) {
@@ -801,9 +804,6 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				$this->repository_identity_changed();
 			}
 			if ( $this->failure( $result, 'acquire', 'package_incompatible' ) ) {
-				if ( in_array( 'tag_mismatch', $this->parse_rejections( $rejections ), true ) ) {
-					throw RepositoryReleaseRejected::for_reason( 'release_changed' );
-				}
 				throw $this->incompatible_release_rejection( $rejections );
 			}
 			if ( $this->failure( $result, 'acquire', 'release_changed' ) ) {
@@ -1268,7 +1268,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	}
 
 	/**
-	 * Surface a release read access or rate-limit failure via `ProviderRequestFailed`.
+	 * Surface a release read access, rate-limit, or operational failure via `ProviderRequestFailed`.
 	 */
 	private function throw_read_unavailable( mixed $result ): never {
 		$code = is_array( $result ) && is_string( $result['code'] ?? null ) ? $result['code'] : '';
@@ -1280,8 +1280,13 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		if ( 'credential_unavailable' === $code ) {
 			throw new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) );
 		}
+		if ( 'repository_access_unavailable' === $code ) {
+			throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access' ) );
+		}
 
-		throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access' ) );
+		throw new ProviderRequestFailed(
+			new ProviderFailure( 'transport_other', source_code: '' !== $code ? 'release_updater.' . $code : null )
+		);
 	}
 
 	/** @param array<array-key, mixed> $result */
@@ -1344,10 +1349,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	private function incompatible_release_rejection( mixed $rejections ): RepositoryReleaseRejected {
 		$failures = array();
 		foreach ( $this->parse_rejections( $rejections ) as $raw_reason ) {
-			$mapped = $this->map_rejection_reason( $raw_reason );
-			if ( null !== $mapped ) {
-				$failures[] = new ProviderFailure( $mapped );
-			}
+			$failures[] = new ProviderFailure(
+				$this->map_rejection_reason( $raw_reason ),
+				source_code: 'release_updater.' . $raw_reason
+			);
 		}
 
 		return array() === $failures
@@ -1358,23 +1363,27 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	/**
 	 * Maps a bounded updater rejection reason to a closed Core `ProviderFailure::RELEASE_REASONS` code.
 	 *
-	 * The updater's free-text detail is deliberately not carried.
+	 * Every validated protocol-12 reason maps to a closed release failure so earlier rejections
+	 * are never silently dropped when a later reason also fires. Free-text updater detail is never carried.
 	 */
-	private function map_rejection_reason( string $reason ): ?string {
+	private function map_rejection_reason( string $reason ): string {
 		return match ( $reason ) {
+			'release_draft', 'asset_metadata_invalid' => 'release_invalid',
 			'tag_not_version' => 'release_version_invalid',
-			'no_package_zip' => 'package_asset_missing',
+			'tag_mismatch' => 'release_changed',
+			'prerelease_not_allowed' => 'release_incompatible',
+			'no_package_zip', 'asset_not_uploaded' => 'package_asset_missing',
 			'multiple_package_zips' => 'package_asset_ambiguous',
 			'digest_missing' => 'digest_missing',
 			'download_digest_mismatch' => 'download_digest_mismatch',
 			'asset_too_large', 'archive_size_limit' => 'package_archive_too_large',
 			'download_size_mismatch' => 'package_archive_size_invalid',
-			'archive_unreadable' => 'package_archive_unreadable',
+			'archive_unreadable', 'archive_encrypted' => 'package_archive_unreadable',
 			'archive_entry_limit' => 'package_archive_entry_limit',
 			'archive_path_unsafe' => 'package_archive_path_unsafe',
 			'archive_path_duplicate' => 'package_archive_path_duplicate',
 			'archive_root_not_single' => 'package_archive_root_invalid',
-			'no_package_header', 'header_name_missing' => 'package_header_missing',
+			'no_package_header', 'header_name_missing', 'header_version_missing' => 'package_header_missing',
 			'package_type_mismatch' => 'package_type_mismatch',
 			'header_plugin_ambiguous', 'header_duplicate' => 'package_header_ambiguous',
 			'header_invalid' => 'package_header_invalid',
@@ -1383,7 +1392,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			'header_version_mismatch' => 'release_version_mismatch',
 			'header_requires_php_unmet' => 'archive_php_requirement_incompatible',
 			'header_requires_wp_unmet' => 'archive_wordpress_requirement_incompatible',
-			default => null,
+			default => 'release_incompatible',
 		};
 	}
 
@@ -1439,17 +1448,21 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	}
 
 	/**
-	 * Matches release-updater envelopes that indicate unavailable read access.
+	 * Matches release-updater envelopes that indicate unavailable read access or operational/runtime failure.
 	 *
-	 * The locked `ran/wp-release-updater` envelope combines remote HTTP 401/403/404
-	 * responses into `repository_access_unavailable`; local credential distinctions
-	 * (`credential_store_unavailable`, `credential_missing`, `credential_format_invalid`)
-	 * are intercepted earlier via `$credential_failure` before reaching this fallback.
+	 * The locked `ran/wp-release-updater` envelope combines remote HTTP 401/403/404 responses into
+	 * `repository_access_unavailable` and transport/HTTP 5xx/upstream errors into `operation_failed`;
+	 * local credential distinctions (`credential_store_unavailable`, `credential_missing`,
+	 * `credential_format_invalid`) are intercepted earlier via `$credential_failure`.
 	 */
 	private function read_unavailable( mixed $result, string $operation ): bool {
 		return $this->failure( $result, $operation, 'credential_unavailable' )
 			|| $this->failure( $result, $operation, 'repository_access_unavailable' )
-			|| $this->failure( $result, $operation, 'rate_limited' );
+			|| $this->failure( $result, $operation, 'rate_limited' )
+			|| $this->failure( $result, $operation, 'operation_failed' )
+			|| $this->failure( $result, $operation, 'provider_unavailable' )
+			|| $this->failure( $result, $operation, 'runtime_not_ready' )
+			|| $this->failure( $result, $operation, 'runtime_unavailable' );
 	}
 
 	private function listing_failure( mixed $result ): void {
@@ -1489,6 +1502,21 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		throw new RuntimeException( $message, 502 );
 	}
 
+	private function cleanup_failed( mixed $result ): bool {
+		if ( ! is_array( $result ) || 5 !== count( $result )
+			|| array_diff( array_keys( $result ), array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ) ) !== array()
+			|| false !== $result['ok']
+			|| ! is_string( $result['code'] ) || 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $result['code'] )
+			|| null !== $result['value']
+			|| 'failed' !== $result['cleanup_status'] ) {
+			return false;
+		}
+
+		return 'rate_limited' === $result['code']
+			? ( null === $result['retry_after'] || ( is_int( $result['retry_after'] ) && 1 <= $result['retry_after'] ) )
+			: null === $result['retry_after'];
+	}
+
 	private function failure( mixed $result, string $operation, string $code ): bool {
 		if ( ! is_array( $result ) || 5 !== count( $result )
 			|| array_diff( array_keys( $result ), array( 'ok', 'code', 'value', 'retry_after', 'cleanup_status' ) ) !== array()
@@ -1524,24 +1552,42 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 
 	/**
 	 * Resolve the honest installed Composer version of this package for ExtensionMetadata,
-	 * returning null when unavailable or non-semver/dev.
+	 * returning null when unavailable, throwing, or non-SemVer/dev.
 	 */
 	private static function installed_version(): ?string {
-		if ( ! class_exists( \Composer\InstalledVersions::class ) || ! \Composer\InstalledVersions::isInstalled( 'ran/booster-github-provider' ) ) {
-			return null;
-		}
-
 		try {
+			if ( ! class_exists( \Composer\InstalledVersions::class ) ) {
+				return null;
+			}
 			$version = \Composer\InstalledVersions::getPrettyVersion( 'ran/booster-github-provider' );
 		} catch ( \Throwable ) {
 			return null;
 		}
 
-		if ( ! is_string( $version )
-			|| strlen( $version ) > 80
-			|| str_ends_with( strtolower( $version ), '-dev' )
-			|| 1 !== preg_match( '/\Av?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z/D', $version ) ) {
+		return self::validate_display_version( $version );
+	}
+
+	/**
+	 * Validate a strict SemVer 2.0.0 release version (with optional leading `v`), rejecting dev builds.
+	 */
+	private static function validate_display_version( mixed $version ): ?string {
+		if ( ! is_string( $version ) || strlen( $version ) > 80 ) {
 			return null;
+		}
+		if ( 1 !== preg_match(
+			'/\Av?(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-((?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z/D',
+			$version,
+			$matches
+		) ) {
+			return null;
+		}
+		$prerelease = $matches[1] ?? '';
+		if ( '' !== $prerelease ) {
+			foreach ( explode( '.', strtolower( $prerelease ) ) as $identifier ) {
+				if ( 'dev' === $identifier || str_starts_with( $identifier, 'dev-' ) || str_ends_with( $identifier, '-dev' ) ) {
+					return null;
+				}
+			}
 		}
 
 		return $version;

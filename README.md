@@ -33,9 +33,9 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 | --- | --- |
 | PHP | `^8.3` |
 | WordPress host | WordPress 7.0+ through a compatible Booster host |
-| Outer Provider API | Exactly `15`; not compatible with API 14 or earlier |
+| Outer Provider API | Exactly `16`; not compatible with API 15 or earlier |
 | Webhook lifecycle capability | Stateless `RepositoryWebhookLifecycle` (`repository-webhook-management/4`) |
-| Shared repository paths | `ran/updater-support ^1.0.0-beta.12`, locked beta.12 |
+| Shared repository paths | `ran/updater-support ^1.0.0-beta.12`, locked beta.13 |
 | Release updater | `ran/wp-release-updater ^1.0.0-beta.29`, locked beta.29 / runtime protocol 12 |
 
 The package version, `V1` PHP namespace, outer Provider API and updater runtime
@@ -55,7 +55,7 @@ target status delegates to Core's
 from certified Core `7a203ed0` / `beta.55`, not earlier `beta.51`–`beta.53` hosts) and
 requires the full 11-field broker status payload, including nullable/array
 `last_native_outcome`, without consuming the outcome. The package lock's
-protocol-11 qualification does not mean the certified host or Example consumer
+protocol-12 qualification does not mean the certified host or Example consumer
 resolves that runtime; each retains its own locked dependency composition.
 
 **Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 16 / v4 contract definitions against Core (`7a203ed0`, `beta.55` Strategy X certification), as identified in [the contribution guide](CONTRIBUTING.md). Earlier API 15 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
@@ -149,7 +149,7 @@ The host supplies these capabilities deliberately:
 Booster registers the returned aggregate as `gh` with
 `ProviderRegistry::register_with_credential_store( 'gh', $factory )` before firing
 `ran_booster_register_providers`, then seals the registry. An external
-composition must check the exact API-15 marker and supported runtime mode before
+composition must check the exact API-16 marker and supported runtime mode before
 loading the implementation. Ordinary Booster already owns `gh`: trying to
 register it again is rejected before the second factory receives credentials.
 The [Example plugin](https://github.com/RocketsAreNostalgic/ran-booster-github-example)
@@ -240,8 +240,8 @@ Transport failures carry `wp_http.` followed by the original string from
 `WP_Error::get_error_code()` in `ProviderFailure::source_code`.
 This origin identifies WordPress's HTTP layer: a filter or another plugin can
 supply that error code. It does not establish that WordPress core authored it.
-The listing rate-limit carrier similarly reports `release_updater.rate_limited`
-from the validated updater failure envelope.
+Release-updater rate-limit, operational/runtime, and domain rejection carriers similarly report
+`release_updater.<code_or_reason>` from the validated updater failure envelope.
 
 Core screens each whole reference, including its origin, without changing its
 spelling. Its 64-byte limit includes the origin. Rejected, non-string and
@@ -253,11 +253,12 @@ GitHub messages, headers, bodies and exception codes do not supply one.
 
 Release listings forward `search_exhausted` and the diagnostics report unchanged
 when the updater supplies both fields. Core owns normalization and screening.
-Inspection also forwards the updater's bounded `digest_missing` reason via
-`RepositoryReleaseInspectionRejected`.
+Inspection and acquisition also forward every independent bounded updater rejection
+reason in check order via `RepositoryReleaseRejected`, while operational/transport
+release failures carry `ProviderFailure` via `ProviderRequestFailed`.
 
 Provider API 16 and stateless `RepositoryWebhookLifecycle`
-(`repository-webhook-management/4`) replace earlier API 14 / webhook v3
+(`repository-webhook-management/4`) replace earlier API 15 and API 14 / webhook v3
 contracts, and in-plugin release-workflow assistance (`RepositoryReleaseWorkflowManagementV3`/`V4`)
 is retired. Core owns webhook installation storage, durable activity history and
 replacement selection (`ProviderRegistry::supersede_github`); `GitHubProvider::create()`

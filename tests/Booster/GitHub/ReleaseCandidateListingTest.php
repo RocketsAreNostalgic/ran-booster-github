@@ -225,13 +225,20 @@ final class ReleaseCandidateListingTest extends TestCase {
 	public function test_operational_listing_failure_is_redacted(): void {
 		NeutralReleaseUpdaterFixtures::queue( array( NeutralReleaseUpdaterFixtures::response( 500, array( 'message' => 'upstream-secret-message' ) ) ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'GitHub release candidate listing failed.' );
-		$this->provider( new RepositoryResolverSecretsStub() )->list_release_candidates(
-			'plugin',
-			new RepositoryReference( 'owner/example', '123456789', false, null ),
-			'stable'
-		);
+		try {
+			$this->provider( new RepositoryResolverSecretsStub() )->list_release_candidates(
+				'plugin',
+				new RepositoryReference( 'owner/example', '123456789', false, null ),
+				'stable'
+			);
+			self::fail( 'Operational listing failure must throw ProviderRequestFailed.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertStringNotContainsString( 'upstream-secret-message', $failure->getMessage() );
+			self::assertSame( 'transport_other', $failure->failure->reason );
+			self::assertNull( $failure->failure->http_status );
+			self::assertNull( $failure->failure->retry_after );
+			self::assertSame( 'release_updater.operation_failed', $failure->failure->source_code );
+		}
 	}
 
 	#[DataProvider( 'unavailable_status_provider' )]
@@ -257,7 +264,7 @@ final class ReleaseCandidateListingTest extends TestCase {
 		yield 'concealed or missing repository' => array( 404 );
 	}
 
-	public function test_rate_limit_preserves_fallback_while_transport_failure_stays_operational(): void {
+	public function test_rate_limit_and_transport_failures_carry_typed_provider_request_failed(): void {
 		foreach ( array(
 			NeutralReleaseUpdaterFixtures::response( 429, array(), array( 'retry-after' => '30' ) ),
 			new \WP_Error( 'http_request_failed', 'upstream-secret-message' ),
@@ -269,18 +276,21 @@ final class ReleaseCandidateListingTest extends TestCase {
 					new RepositoryReference( 'owner/example', '123456789', false, null ),
 					'stable'
 				);
-				self::fail( 'Repository read failures must preserve the fallback signal.' );
-			} catch ( \RuntimeException $exception ) {
+				self::fail( 'Repository read failures must throw ProviderRequestFailed.' );
+			} catch ( ProviderRequestFailed $exception ) {
+				self::assertStringNotContainsString( 'upstream-secret-message', $exception->getMessage() );
+				$carried = ProviderFailure::carried( $exception );
+				self::assertNotNull( $carried );
 				if ( $failure instanceof \WP_Error ) {
-					self::assertNotInstanceOf( ProviderRequestFailed::class, $exception );
-					self::assertSame( 'GitHub release candidate listing failed.', $exception->getMessage() );
+					self::assertSame( 'transport_other', $carried->reason );
+					self::assertNull( $carried->retry_after );
+					self::assertNull( $carried->http_status );
+					self::assertSame( 'release_updater.operation_failed', $carried->source_code );
 				} else {
-					self::assertInstanceOf( ProviderRequestFailed::class, $exception );
-					$carried = ProviderFailure::carried( $exception );
-					self::assertNotNull( $carried );
 					self::assertSame( 'rate_limited', $carried->reason );
 					self::assertSame( 30, $carried->retry_after );
 					self::assertNull( $carried->http_status );
+					self::assertSame( 'release_updater.rate_limited', $carried->source_code );
 				}
 			}
 		}

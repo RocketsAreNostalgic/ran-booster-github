@@ -177,7 +177,10 @@ final class SourceCodeEmissionTest extends TestCase {
 				self::assertSame( 'repository_not_found_or_no_access', $failure->reason );
 				self::assertNull( $failure->source_code );
 			} else {
-				self::assertNull( $failure );
+				self::assertInstanceOf( ProviderFailure::class, $failure );
+				self::assertSame( 'transport_other', $failure->reason );
+				self::assertNull( $failure->http_status );
+				self::assertSame( 'release_updater.operation_failed', $failure->source_code );
 			}
 		}
 	}

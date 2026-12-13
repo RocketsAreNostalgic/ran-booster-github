@@ -8,6 +8,8 @@ require_once dirname( __DIR__, 2 ) . '/Support/NeutralReleaseUpdaterFixtures.php
 
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
+use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\NeutralReleaseUpdaterFixtures;
@@ -21,26 +23,26 @@ final class ReleaseRejectionReasonTest extends TestCase {
 	}
 
 	/**
-	 * Updater reason => Core `ProviderFailure::RELEASE_REASONS` code (or `release_incompatible` when unmapped).
+	 * Updater reason => Core `ProviderFailure::RELEASE_REASONS` code.
 	 *
 	 * @return array<string,array{0:string,1:string}>
 	 */
 	public static function reason_map(): array {
 		$map  = array(
-			'release_draft'              => 'release_incompatible',
+			'release_draft'              => 'release_invalid',
 			'tag_not_version'            => 'release_version_invalid',
-			'tag_mismatch'               => 'release_incompatible',
+			'tag_mismatch'               => 'release_changed',
 			'prerelease_not_allowed'     => 'release_incompatible',
 			'no_package_zip'             => 'package_asset_missing',
 			'multiple_package_zips'      => 'package_asset_ambiguous',
-			'asset_not_uploaded'         => 'release_incompatible',
-			'asset_metadata_invalid'     => 'release_incompatible',
+			'asset_not_uploaded'         => 'package_asset_missing',
+			'asset_metadata_invalid'     => 'release_invalid',
 			'asset_too_large'            => 'package_archive_too_large',
 			'digest_missing'             => 'digest_missing',
 			'download_size_mismatch'     => 'package_archive_size_invalid',
 			'download_digest_mismatch'   => 'download_digest_mismatch',
 			'archive_unreadable'         => 'package_archive_unreadable',
-			'archive_encrypted'          => 'release_incompatible',
+			'archive_encrypted'          => 'package_archive_unreadable',
 			'archive_entry_limit'        => 'package_archive_entry_limit',
 			'archive_size_limit'         => 'package_archive_too_large',
 			'archive_path_unsafe'        => 'package_archive_path_unsafe',
@@ -50,7 +52,7 @@ final class ReleaseRejectionReasonTest extends TestCase {
 			'package_type_mismatch'      => 'package_type_mismatch',
 			'header_plugin_ambiguous'    => 'package_header_ambiguous',
 			'header_name_missing'        => 'package_header_missing',
-			'header_version_missing'     => 'release_incompatible',
+			'header_version_missing'     => 'package_header_missing',
 			'header_update_uri_missing'  => 'package_update_uri_missing',
 			'header_invalid'             => 'package_header_invalid',
 			'header_duplicate'           => 'package_header_ambiguous',
@@ -86,6 +88,7 @@ final class ReleaseRejectionReasonTest extends TestCase {
 
 		self::assertSame( $code, $rejection->primary_reason() );
 		self::assertSame( array( $code ), $rejection->reasons() );
+		self::assertSame( 'release_updater.' . $reason, $rejection->primary_failure()->source_code );
 		self::assertSame( array( true ), $registrar->flags );
 
 		$one_shot_registrar = new RejectionRegistrarFixture(
@@ -102,9 +105,9 @@ final class ReleaseRejectionReasonTest extends TestCase {
 		);
 		$one_shot_rejection = $this->one_shot_rejection( $one_shot_registrar );
 
-		$expected_one_shot = 'tag_mismatch' === $reason ? 'release_changed' : $code;
-		self::assertSame( $expected_one_shot, $one_shot_rejection->primary_reason() );
-		self::assertSame( array( $expected_one_shot ), $one_shot_rejection->reasons() );
+		self::assertSame( $code, $one_shot_rejection->primary_reason() );
+		self::assertSame( array( $code ), $one_shot_rejection->reasons() );
+		self::assertSame( 'release_updater.' . $reason, $one_shot_rejection->primary_failure()->source_code );
 		self::assertSame( array( true ), $one_shot_registrar->flags );
 	}
 
@@ -156,7 +159,7 @@ final class ReleaseRejectionReasonTest extends TestCase {
 		self::assertSame( $expected, $one_shot_rejection->reasons() );
 	}
 
-	public function test_mixed_valid_and_malformed_rejections_keep_only_valid_mapped_entries_in_order(): void {
+	public function test_mixed_valid_and_malformed_rejections_preserve_every_valid_entry_in_order(): void {
 		$rejections = array(
 			array(
 				'reason' => 'brand_new_unknown',
@@ -184,8 +187,16 @@ final class ReleaseRejectionReasonTest extends TestCase {
 		);
 
 		self::assertSame(
-			array( 'release_version_mismatch', 'archive_php_requirement_incompatible' ),
+			array( 'release_incompatible', 'release_version_mismatch', 'archive_php_requirement_incompatible' ),
 			$rejection->reasons()
+		);
+		self::assertSame(
+			array(
+				'release_updater.brand_new_unknown',
+				'release_updater.header_version_mismatch',
+				'release_updater.header_requires_php_unmet',
+			),
+			array_map( static fn ( ProviderFailure $failure ): ?string => $failure->source_code, $rejection->failures() )
 		);
 	}
 
@@ -304,6 +315,10 @@ final class ReleaseRejectionReasonTest extends TestCase {
 
 		self::assertSame( 'release_incompatible', $rejection->primary_reason() );
 		self::assertSame( array( 'release_incompatible' ), $rejection->reasons() );
+		$expected_source = is_array( $value ) && isset( $value[0] ) && is_array( $value[0] ) && 'brand_new_reason' === ( $value[0]['reason'] ?? null )
+			? 'release_updater.brand_new_reason'
+			: null;
+		self::assertSame( $expected_source, $rejection->primary_failure()->source_code );
 	}
 
 	public function test_legacy_five_key_incompatible_envelope_is_unchanged(): void {
@@ -391,8 +406,9 @@ final class ReleaseRejectionReasonTest extends TestCase {
 		try {
 			$this->provider( $registrar )->inspect_release( 'plugin', $this->repository(), '42', 'v1.2.3', 'stable' );
 			self::fail( 'operation_failed was accepted.' );
-		} catch ( \RuntimeException $failure ) {
-			self::assertSame( 502, $failure->getCode() );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'transport_other', $failure->failure->reason );
+			self::assertSame( 'release_updater.operation_failed', $failure->failure->source_code );
 		}
 		self::assertSame( array( true ), $registrar->flags );
 	}

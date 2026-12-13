@@ -139,6 +139,49 @@ final class ReleaseInspectionTest extends TestCase {
 		}
 	}
 
+	public function test_real_updater_starter_asset_preserves_leading_asset_rejections_before_digest_missing(): void {
+		$release           = NeutralReleaseUpdaterFixtures::listed_release( tag: 'v1.2.3', id: 42, immutable: true );
+		$release['assets'] = array(
+			array(
+				'id'    => 8,
+				'name'  => 'example.zip',
+				'size'  => 0,
+				'state' => 'starter',
+			),
+		);
+		NeutralReleaseUpdaterFixtures::queue(
+			array(
+				NeutralReleaseUpdaterFixtures::response( 200, array( 'id' => 123456789 ) ),
+				NeutralReleaseUpdaterFixtures::response( 200, $release ),
+			)
+		);
+
+		try {
+			$this->provider()->inspect_release(
+				'plugin',
+				new RepositoryReference( 'owner/example', '123456789', false, null ),
+				'42',
+				'v1.2.3',
+				'stable'
+			);
+			self::fail( 'A release with an un-uploaded zero-size asset and missing digest must reject.' );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'release_invalid', $rejection->primary_reason() );
+			self::assertSame(
+				array( 'release_invalid', 'package_asset_missing', 'digest_missing' ),
+				$rejection->reasons()
+			);
+			self::assertSame(
+				array(
+					'release_updater.asset_metadata_invalid',
+					'release_updater.asset_not_uploaded',
+					'release_updater.digest_missing',
+				),
+				array_map( static fn ( ProviderFailure $failure ): ?string => $failure->source_code, $rejection->failures() )
+			);
+		}
+	}
+
 	public function test_opaque_core_identity_is_rejected_by_the_git_hub_service_without_http(): void {
 		try {
 			$this->provider()->inspect_release(
@@ -156,18 +199,31 @@ final class ReleaseInspectionTest extends TestCase {
 		self::assertSame( array(), NeutralReleaseUpdaterFixtures::requests() );
 	}
 
-	public function test_operational_inspection_failure_is_redacted(): void {
-		NeutralReleaseUpdaterFixtures::queue( array( NeutralReleaseUpdaterFixtures::response( 500, array( 'message' => 'upstream-secret-message' ) ) ) );
+	public function test_operational_inspection_failures_throw_typed_provider_request_failed(): void {
+		foreach ( array(
+			'http-500'  => NeutralReleaseUpdaterFixtures::response( 500, array( 'message' => 'upstream-secret-message' ) ),
+			'transport' => new \WP_Error( 'http_request_failed', 'upstream-secret-message' ),
+		) as $label => $response ) {
+			NeutralReleaseUpdaterFixtures::reset();
+			NeutralReleaseUpdaterFixtures::queue( array( $response ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'GitHub could not inspect the selected release.' );
-		$this->provider()->inspect_release(
-			'plugin',
-			new RepositoryReference( 'owner/example', '123456789', false, null ),
-			'42',
-			'v1.2.3',
-			'stable'
-		);
+			try {
+				$this->provider()->inspect_release(
+					'plugin',
+					new RepositoryReference( 'owner/example', '123456789', false, null ),
+					'42',
+					'v1.2.3',
+					'stable'
+				);
+				self::fail( 'Operational inspection failure (' . $label . ') must throw ProviderRequestFailed.' );
+			} catch ( ProviderRequestFailed $failure ) {
+				self::assertStringNotContainsString( 'upstream-secret-message', $failure->getMessage(), $label );
+				self::assertSame( 'transport_other', $failure->failure->reason, $label );
+				self::assertNull( $failure->failure->http_status, $label );
+				self::assertNull( $failure->failure->retry_after, $label );
+				self::assertSame( 'release_updater.operation_failed', $failure->failure->source_code, $label );
+			}
+		}
 	}
 
 	public function test_repository_access_failure_preserves_fallback_signal(): void {

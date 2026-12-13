@@ -129,21 +129,88 @@ final class ReleaseAcquisitionTest extends TestCase {
 		$provider    = $this->provider( new RepositoryResolverSecretsStub() );
 		$repository  = new RepositoryReference( 'owner/example', '123456789', false, null );
 		$fingerprint = $this->fingerprint( $provider, $repository );
-		NeutralReleaseUpdaterFixtures::queue(
-			array_merge(
-				array_slice( NeutralReleaseUpdaterFixtures::proof(), 0, 3 ),
-				array( NeutralReleaseUpdaterFixtures::response( 500, array( 'message' => 'upstream-secret-message' ) ) )
-			)
+
+		foreach ( array(
+			'http-500'  => NeutralReleaseUpdaterFixtures::response( 500, array( 'message' => 'upstream-secret-message' ) ),
+			'transport' => new \WP_Error( 'http_request_failed', 'upstream-secret-message' ),
+		) as $label => $response ) {
+			foreach ( array( 'acquire', 'acquire_one_shot' ) as $mode ) {
+				NeutralReleaseUpdaterFixtures::reset();
+				NeutralReleaseUpdaterFixtures::queue(
+					array_merge(
+						array_slice( NeutralReleaseUpdaterFixtures::proof(), 0, 3 ),
+						array( $response )
+					)
+				);
+
+				try {
+					if ( 'acquire' === $mode ) {
+						$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
+					} else {
+						$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+					}
+					self::fail( 'Operational acquisition failure (' . $mode . ':' . $label . ') must throw ProviderRequestFailed.' );
+				} catch ( ProviderRequestFailed $exception ) {
+					self::assertStringNotContainsString( 'upstream-secret-message', $exception->getMessage(), $mode . ':' . $label );
+					self::assertSame( 'transport_other', $exception->failure->reason, $mode . ':' . $label );
+					self::assertNull( $exception->failure->http_status, $mode . ':' . $label );
+					self::assertNull( $exception->failure->retry_after, $mode . ':' . $label );
+					self::assertSame( 'release_updater.operation_failed', $exception->failure->source_code, $mode . ':' . $label );
+				}
+				foreach ( $GLOBALS['ran_booster_release_temp_paths'] as $path ) {
+					self::assertFileDoesNotExist( $path, $mode . ':' . $label );
+				}
+			}
+		}
+	}
+
+	public function test_real_updater_starter_asset_preserves_leading_asset_rejections_across_acquisitions(): void {
+		$provider          = $this->provider( new RepositoryResolverSecretsStub() );
+		$repository        = new RepositoryReference( 'owner/example', '123456789', false, null );
+		$fingerprint       = 'v2:' . str_repeat( 'b', 64 );
+		$release           = NeutralReleaseUpdaterFixtures::listed_release( tag: 'v1.2.3', id: 42, immutable: true );
+		$release['assets'] = array(
+			array(
+				'id'    => 8,
+				'name'  => 'example.zip',
+				'size'  => 0,
+				'state' => 'starter',
+			),
 		);
 
-		try {
-			$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
-			self::fail( 'Operational acquisition failure must throw.' );
-		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'GitHub could not acquire the selected release.', $exception->getMessage() );
-		}
-		foreach ( $GLOBALS['ran_booster_release_temp_paths'] as $path ) {
-			self::assertFileDoesNotExist( $path );
+		foreach ( array( 'acquire', 'acquire_one_shot' ) as $mode ) {
+			NeutralReleaseUpdaterFixtures::reset();
+			NeutralReleaseUpdaterFixtures::queue(
+				array(
+					NeutralReleaseUpdaterFixtures::response( 200, array( 'id' => 123456789 ) ),
+					NeutralReleaseUpdaterFixtures::response( 200, $release ),
+				)
+			);
+
+			try {
+				if ( 'acquire' === $mode ) {
+					$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
+				} else {
+					$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+				}
+				self::fail( 'Starter asset rejection must reject ' . $mode . '.' );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( 'release_invalid', $rejection->primary_reason(), $mode );
+				self::assertSame(
+					array( 'release_invalid', 'package_asset_missing', 'digest_missing' ),
+					$rejection->reasons(),
+					$mode
+				);
+				self::assertSame(
+					array(
+						'release_updater.asset_metadata_invalid',
+						'release_updater.asset_not_uploaded',
+						'release_updater.digest_missing',
+					),
+					array_map( static fn ( ProviderFailure $failure ): ?string => $failure->source_code, $rejection->failures() ),
+					$mode
+				);
+			}
 		}
 	}
 
