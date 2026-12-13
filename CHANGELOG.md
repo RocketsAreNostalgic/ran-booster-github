@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.0.0-beta.35](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.34...v1.0.0-beta.35) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* adopt Provider API 16, multi-rejection and metadata ([#176](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/176))
+
+### Features
+
+* adopt Provider API 16, multi-rejection and metadata ([#176](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/176)) ([dd73e1b](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/dd73e1b6868b64df574104b965a642da1753b6c8))
+
 ## [1.0.0-beta.34](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.33...v1.0.0-beta.34) (2026-12-11)
 
 
