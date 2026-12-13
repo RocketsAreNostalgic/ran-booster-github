@@ -48,6 +48,7 @@ final class GitHubProviderWebhookManagementTest extends TestCase {
 		foreach ( $requests as $remote_request ) {
 			self::assertSame( 'Bearer ' . $token, $remote_request['arguments']['headers']['Authorization'] );
 			self::assertSame( 0, $remote_request['arguments']['redirection'] );
+			self::assertGreaterThan( 0, $remote_request['arguments']['limit_response_size'] );
 			self::assertLessThanOrEqual( 262144, $remote_request['arguments']['limit_response_size'] );
 		}
 		self::assertLessThanOrEqual( 5, count( $requests ) );
@@ -237,6 +238,7 @@ final class GitHubProviderWebhookManagementTest extends TestCase {
 			'config' => array(
 				'url'          => 'https://site.example/hook',
 				'content_type' => 'json',
+				'insecure_ssl' => '0',
 			),
 		);
 	}

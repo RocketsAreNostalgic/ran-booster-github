@@ -51,7 +51,7 @@ final class RepositoryWebhookClient {
 			if ( null !== $hook && hash_equals( $hook_id, (string) $this->hook_id( $hook ) ) ) {
 				return $this->configured_result( $hook, $this->configuration( $hook, $callback_url ), 'configured_pending_delivery' );
 			}
-			$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, 0, $deadline );
+			$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
 			$absent  = $this->request( 'GET', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
 			if ( 204 === $deleted['status'] && 404 === $absent['status'] ) {
 				return $this->result( 'failed', 'setup_compensated', $hook_id, $this->unknown_configuration(), 'absent', 'The unusable remote hook was removed; setup may be tried again.' );
@@ -97,17 +97,18 @@ final class RepositoryWebhookClient {
 
 		$hook_id       = $this->hook_id( $match[0] );
 		$configuration = $match[1];
-		if ( null === $hook_id || in_array( 'unknown', $configuration, true ) ) {
+		$state         = $this->configuration_state( $match[0], $configuration );
+		if ( null === $hook_id || 'unknown' === $state ) {
 			return $this->result( 'failed', 'hook_readback_invalid', $hook_id, $configuration, 'unknown', 'Inspect the remote hook before relying on it.' );
 		}
 
 		return $this->result(
 			'succeeded',
-			in_array( 'mismatched', $configuration, true ) ? 'configuration_drift' : 'configuration_confirmed',
+			'mismatched' === $state ? 'configuration_drift' : 'configuration_confirmed',
 			$hook_id,
 			$configuration,
 			'unknown',
-			in_array( 'mismatched', $configuration, true ) ? 'Repair the webhook before relying on it.' : 'A correctly signed inbound delivery is still required for verification.'
+			'mismatched' === $state ? 'Repair the webhook before relying on it.' : 'A correctly signed inbound delivery is still required for verification.'
 		);
 	}
 
@@ -131,14 +132,15 @@ final class RepositoryWebhookClient {
 
 		$hook_id       = $this->hook_id( $match[0] );
 		$configuration = $match[1];
-		if ( null === $hook_id || in_array( 'unknown', $configuration, true ) ) {
+		$state         = $this->configuration_state( $match[0], $configuration );
+		if ( null === $hook_id || 'unknown' === $state ) {
 			return $this->result( 'failed', 'hook_readback_invalid', $hook_id, $configuration, 'unknown', 'Inspect the remote hook before sending a ping.' );
 		}
-		if ( in_array( 'mismatched', $configuration, true ) ) {
+		if ( 'mismatched' === $state ) {
 			return $this->result( 'failed', 'hook_ownership_mismatch', $hook_id, $configuration, 'unknown', 'The remote hook does not match this site. Repair it before sending a ping.' );
 		}
 
-		$ping = $this->request( 'POST', $this->hook_path( $repository, $hook_id ) . '/pings', $token, array(), 0, $deadline );
+		$ping = $this->request( 'POST', $this->hook_path( $repository, $hook_id ) . '/pings', $token, array(), self::READ_BYTES, $deadline );
 		if ( 200 > $ping['status'] || 300 <= $ping['status'] ) {
 			return $this->failure_result( $ping, 'ping_request_failed_ambiguous', $hook_id, '', false, $prepared['fine_grained'] );
 		}
@@ -170,7 +172,7 @@ final class RepositoryWebhookClient {
 			return $this->refused_before_change( 'hook_inventory_invalid' );
 		}
 
-		$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, 0, $deadline );
+		$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
 		if ( 204 !== $deleted['status'] ) {
 			return $this->failure_result( $deleted, 'remove_failed_ambiguous', $hook_id, self::REMOVE_BY_HAND, false, $fine_grained );
 		}
@@ -465,6 +467,8 @@ final class RepositoryWebhookClient {
 	}
 
 	/**
+	 * Evaluate Core's closed 4-key webhook configuration map; `endpoint` remains strictly URL-matched for hook discovery.
+	 *
 	 * @param array<string,mixed> $hook
 	 * @return array{endpoint:string,events:string,content_type:string,active:string}
 	 */
@@ -477,6 +481,49 @@ final class RepositoryWebhookClient {
 			'content_type' => is_string( $config['content_type'] ?? null ) ? ( 'json' === $config['content_type'] ? 'matched' : 'mismatched' ) : 'unknown',
 			'active'       => is_bool( $hook['active'] ?? null ) ? ( $hook['active'] ? 'matched' : 'mismatched' ) : 'unknown',
 		);
+	}
+
+	/**
+	 * Combine Core's 4-key configuration map with GitHub's `config.insecure_ssl` verification check without expanding Core's result contract.
+	 *
+	 * @param array<string,mixed>                                                 $hook
+	 * @param array{endpoint:string,events:string,content_type:string,active:string} $configuration
+	 * @return 'matched'|'mismatched'|'unknown'
+	 */
+	private function configuration_state( array $hook, array $configuration ): string {
+		$values   = array_values( $configuration );
+		$values[] = $this->ssl_verification( $hook );
+		if ( in_array( 'unknown', $values, true ) ) {
+			return 'unknown';
+		}
+		if ( in_array( 'mismatched', $values, true ) ) {
+			return 'mismatched';
+		}
+
+		return 'matched';
+	}
+
+	/**
+	 * Evaluate GitHub's `config.insecure_ssl` setting (`'0'` / `0` means TLS verification is enabled).
+	 *
+	 * @param array<string,mixed> $hook
+	 * @return 'matched'|'mismatched'|'unknown'
+	 */
+	private function ssl_verification( array $hook ): string {
+		$config = is_array( $hook['config'] ?? null ) ? $hook['config'] : array();
+		if ( ! array_key_exists( 'insecure_ssl', $config ) ) {
+			return 'unknown';
+		}
+
+		$insecure_ssl = $config['insecure_ssl'];
+		if ( '0' === $insecure_ssl || 0 === $insecure_ssl ) {
+			return 'matched';
+		}
+		if ( '1' === $insecure_ssl || 1 === $insecure_ssl || true === $insecure_ssl ) {
+			return 'mismatched';
+		}
+
+		return 'unknown';
 	}
 
 	/** @return array<string,mixed> */
@@ -495,15 +542,18 @@ final class RepositoryWebhookClient {
 	}
 
 	/**
-	 * @param array<string,mixed> $hook
+	 * Map a post-mutation webhook readback into succeeded, partial drift, or ambiguous invalid result.
+	 *
+	 * @param array<string,mixed>                                                 $hook
 	 * @param array{endpoint:string,events:string,content_type:string,active:string} $configuration
 	 */
 	private function configured_result( array $hook, array $configuration, string $success_code ): RepositoryWebhookOperationResult {
 		$hook_id = $this->hook_id( $hook );
-		if ( null === $hook_id || in_array( 'unknown', $configuration, true ) ) {
+		$state   = $this->configuration_state( $hook, $configuration );
+		if ( null === $hook_id || 'unknown' === $state ) {
 			return $this->uncertain( 'configuration_readback_invalid', $hook_id );
 		}
-		if ( in_array( 'mismatched', $configuration, true ) ) {
+		if ( 'mismatched' === $state ) {
 			return $this->result( 'partial', 'configuration_readback_mismatch', $hook_id, $configuration, 'unknown', 'Inspect the identified remote hook before retrying.' );
 		}
 		return $this->result( 'succeeded', $success_code, $hook_id, $configuration, 'configured_pending_delivery', 'Send a correctly signed push delivery before treating the hook as verified.' );

@@ -15,9 +15,12 @@ use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolver
 use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
 use RAN\RepositoryProvider\ProviderCredentialStore;
+use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryBranchListRequest;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryReference;
+use RAN\RepositoryProvider\StaleDeployment;
 use RuntimeException;
 
 final class ProviderOperationGuardTest extends TestCase {
@@ -398,6 +401,81 @@ final class ProviderOperationGuardTest extends TestCase {
 			self::assertNotSame( '', $failure_result->getMessage() );
 		} finally {
 			$archive?->cleanup();
+		}
+	}
+
+	public function test_branch_pre_install_head_check_verifies_permanent_repository_id(): void {
+		$sha        = str_repeat( 'a', 40 );
+		$moved_sha  = str_repeat( 'b', 40 );
+		$branch_ok  = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => '{"name":"main","commit":{"sha":"' . $sha . '"}}',
+		);
+		$branch_new = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => '{"name":"main","commit":{"sha":"' . $moved_sha . '"}}',
+		);
+		$provider   = $this->provider( static fn (): bool => true );
+		$reference  = new RepositoryReference( 'owner/example', '42', false, null );
+
+		// Matching permanent repository ID passes initial and pre-install head verification.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array( $this->repository_response(), $branch_ok, $this->repository_response(), $branch_ok )
+		);
+		$archive = $provider->prepare_archive( new ArchiveRequest( $reference, $sha, 'main' ) );
+		try {
+			self::assertSame( $sha, $archive->get_resolved_ref() );
+			$archive->verify_current_head();
+			self::assertSame(
+				array(
+					'https://api.github.com/repos/owner/example',
+					'https://api.github.com/repos/owner/example/branches/main',
+					'https://api.github.com/repos/owner/example',
+					'https://api.github.com/repos/owner/example/branches/main',
+				),
+				array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+			);
+		} finally {
+			$archive->cleanup();
+		}
+
+		// Changed permanent repository ID during pre-install head check fails closed before reading the branch.
+		$changed_repository         = $this->repository_response();
+		$changed_repository['body'] = '{"id":43,"full_name":"owner/example","private":false,"default_branch":"main"}';
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array( $this->repository_response(), $branch_ok, $changed_repository, $branch_ok )
+		);
+		$archive = $provider->prepare_archive( new ArchiveRequest( $reference, $sha, 'main' ) );
+		try {
+			$archive->verify_current_head();
+			self::fail( 'Changed permanent repository ID must fail closed during pre-install branch verification.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'repository_identity_changed', ProviderFailure::carried( $failure )?->reason );
+			self::assertSame(
+				array(
+					'https://api.github.com/repos/owner/example',
+					'https://api.github.com/repos/owner/example/branches/main',
+					'https://api.github.com/repos/owner/example',
+				),
+				array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+			);
+		} finally {
+			$archive->cleanup();
+		}
+
+		// Matching permanent repository ID with a moved branch head still fails with StaleDeployment.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array( $this->repository_response(), $branch_ok, $this->repository_response(), $branch_new )
+		);
+		$archive = $provider->prepare_archive( new ArchiveRequest( $reference, $sha, 'main' ) );
+		try {
+			$archive->verify_current_head();
+			self::fail( 'Moved branch head must throw StaleDeployment during pre-install branch verification.' );
+		} catch ( StaleDeployment $stale ) {
+			self::assertSame( 409, $stale->getCode() );
+			self::assertCount( 4, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+		} finally {
+			$archive->cleanup();
 		}
 	}
 
