@@ -273,11 +273,11 @@ FIXTURE;
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the canonical XML as inert local configuration.
 		$xml = file_get_contents( dirname( __DIR__, 3 ) . '/.phpcs.xml' );
 		self::assertIsString( $xml );
-		$source     = '<?php namespace RAN\\BoosterGitHubProvider\\V1; class Probe { public const string VALUE = "value"; }';
-		$diagnostic = 'PHPCompatibility.Classes.NewTypedConstants.Found';
+		$source     = '<?php namespace RAN\\BoosterGitHubProvider\\V1; class Probe { final public string $value = "value"; }';
+		$diagnostic = 'PHPCompatibility.Classes.NewFinalProperties.Found';
 		$report     = $this->check_source( $source );
 		self::assertContains( $diagnostic, array_column( array_merge( ...array_column( array_values( $report['files'] ), 'messages' ) ), 'source' ) );
-		$mutant = str_replace( 'name="testVersion" value="8.2-"', 'name="testVersion" value="8.5-"', $xml );
+		$mutant = str_replace( 'name="testVersion" value="8.3-"', 'name="testVersion" value="8.5-"', $xml );
 		self::assertTrue( $this->weakened_ruleset( $mutant ) );
 		self::assertTrue( $this->weakened_ruleset( str_replace( 'name="minimum_wp_version" value="7.0"', 'name="minimum_wp_version" value="99.0"', $xml ) ) );
 		$path = sys_get_temp_dir() . '/ran-provider-floor-' . bin2hex( random_bytes( 8 ) ) . '.xml';
@@ -311,7 +311,7 @@ FIXTURE;
 			$configurations[] = $configuration->getAttribute( 'name' ) . ':' . $configuration->getAttribute( 'value' );
 		}
 		sort( $configurations );
-		if ( array( 'minimum_wp_version:7.0', 'testVersion:8.2-' ) !== $configurations ) {
+		if ( array( 'minimum_wp_version:7.0', 'testVersion:8.3-' ) !== $configurations ) {
 			return true;
 		}
 		$exclusions = $xpath->query( '//rule/exclude | //rule/exclude-pattern | //rule/include-pattern | //@phpcs-only | //@phpcbf-only' );

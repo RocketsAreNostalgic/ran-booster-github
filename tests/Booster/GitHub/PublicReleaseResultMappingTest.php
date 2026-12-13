@@ -10,10 +10,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\NeutralReleaseUpdaterFixtures;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
@@ -160,10 +159,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				$operation( $this->provider( $source ) );
 				self::fail( 'An unsupported filesystem was not reported for ' . $name . '.' );
 			} catch ( \RuntimeException $failure ) {
-				self::assertSame( 'GitHub release ' . $name . ' requires a direct filesystem.', $failure->getMessage() );
-				self::assertSame( 501, $failure->getCode() );
 				self::assertSame( 0, $source->inspect_calls + $source->acquire_calls, 'The public source is not reached.' );
-				self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $failure );
+				self::assertInstanceOf( ProviderRequestFailed::class, $failure );
 				$carried = ProviderFailure::carried( $failure );
 				self::assertNotNull( $carried );
 				self::assertSame( 'site_filesystem_unsupported', $carried->reason );
@@ -180,8 +177,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				try {
 					$provider->inspect_release( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), '42', 'v1.2.3', 'stable' );
 					self::fail( 'A ' . $code . ' inspection was not rejected.' );
-				} catch ( RepositoryReleaseInspectionRejected $failure ) {
-					self::assertSame( RepositoryReleaseInspectionRejected::INVALID_RELEASE, $failure->reason, $code );
+				} catch ( RepositoryReleaseRejected $failure ) {
+					self::assertSame( 'release_invalid', $failure->primary_reason(), $code );
 				}
 			}
 		}
@@ -191,16 +188,16 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		$repository  = new RepositoryReference( 'owner/example', '123456789', false, null );
 		$fingerprint = 'v2:' . str_repeat( 'b', 64 );
 		foreach ( array(
-			'release_unavailable' => RepositoryReleaseAcquisitionRejected::INVALID_RELEASE,
-			'release_changed'     => RepositoryReleaseAcquisitionRejected::CHANGED,
+			'release_unavailable' => 'release_invalid',
+			'release_changed'     => 'release_changed',
 		) as $code => $expected_reason ) {
 			foreach ( array( 'not_applicable', 'complete' ) as $cleanup ) {
 				$provider = $this->provider( new PublicReleaseSourceFixture( $this->listing(), array(), $this->envelope( false, $code, null, $cleanup ) ) );
 				try {
 					$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 					self::fail( 'A ' . $code . ' acquisition was not rejected.' );
-				} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-					self::assertSame( $expected_reason, $failure->reason, $code . ':' . $cleanup );
+				} catch ( RepositoryReleaseRejected $failure ) {
+					self::assertSame( $expected_reason, $failure->primary_reason(), $code . ':' . $cleanup );
 				}
 			}
 		}
@@ -212,7 +209,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 			self::fail( 'A release_unavailable acquisition with retry_after must stay 502.' );
 		} catch ( \RuntimeException $failure ) {
-			self::assertNotInstanceOf( RepositoryReleaseAcquisitionRejected::class, $failure );
+			self::assertNotInstanceOf( RepositoryReleaseRejected::class, $failure );
 			self::assertSame( 502, $failure->getCode() );
 		}
 
@@ -220,8 +217,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			$this->provider( new PublicReleaseSourceFixture( $this->listing(), array(), $this->envelope( false, 'release_unavailable', null, 'failed' ) ) )
 				->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 			self::fail( 'A release_unavailable acquisition with failed cleanup must report cleanup_failed.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED, $failure->reason );
+		} catch ( RepositoryReleaseRejected $failure ) {
+			self::assertSame( 'cleanup_failed', $failure->primary_reason() );
 		}
 	}
 
@@ -240,11 +237,9 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				$provider = $this->provider( new PublicReleaseSourceFixture( $envelope, $envelope, $envelope ) );
 				try {
 					$operation( $provider );
-					self::fail( 'Source filesystem_unsupported was not reported as 501 for ' . $name . '.' );
+					self::fail( 'Source filesystem_unsupported was not reported for ' . $name . '.' );
 				} catch ( \RuntimeException $failure ) {
-					self::assertSame( 'GitHub release ' . $name . ' requires a direct filesystem.', $failure->getMessage(), $name );
-					self::assertSame( 501, $failure->getCode(), $name );
-					self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $failure, $name );
+					self::assertInstanceOf( ProviderRequestFailed::class, $failure, $name );
 					$carried = ProviderFailure::carried( $failure );
 					self::assertNotNull( $carried );
 					self::assertSame( 'site_filesystem_unsupported', $carried->reason );
@@ -269,15 +264,14 @@ final class PublicReleaseResultMappingTest extends TestCase {
 
 	/** @return iterable<string, array{string, ?int, string}> */
 	public static function unmapped_inspection_failures(): iterable {
-		yield 'operation failed' => array( 'operation_failed', null, 'complete' );
-		yield 'runtime not ready' => array( 'runtime_not_ready', null, 'not_applicable' );
 		yield 'unknown code' => array( 'a_future_failure_code', null, 'complete' );
 		yield 'release unavailable with a retry delay' => array( 'release_unavailable', 5, 'complete' );
-		yield 'release unavailable with failed cleanup' => array( 'release_unavailable', null, 'failed' );
+		yield 'operation failed with a retry delay' => array( 'operation_failed', 5, 'complete' );
+		yield 'cleanup failed with a retry delay' => array( 'cleanup_failed', 5, 'failed' );
 	}
 
 	#[DataProvider( 'unmapped_inspection_failures' )]
-	public function test_inspection_keeps_other_failures_as_a_bad_gateway( string $code, ?int $retry_after, string $cleanup ): void {
+	public function test_inspection_keeps_malformed_or_unknown_failures_as_a_bad_gateway( string $code, ?int $retry_after, string $cleanup ): void {
 		$result                = $this->envelope( false, $code, null, $cleanup );
 		$result['retry_after'] = $retry_after;
 		$provider              = $this->provider( new PublicReleaseSourceFixture( $this->listing(), $result, array() ) );
@@ -286,6 +280,79 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		$this->expectExceptionCode( 502 );
 		$this->expectExceptionMessage( 'GitHub could not inspect the selected release.' );
 		$provider->inspect_release( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), '42', 'v1.2.3', 'stable' );
+	}
+
+	public function test_inspection_preserves_terminal_cleanup_failed_rejection(): void {
+		$repository = new RepositoryReference( 'owner/example', '123456789', false, null );
+		$cases      = array(
+			'cleanup_failed five-key'         => $this->envelope( false, 'cleanup_failed', null, 'failed' ),
+			'cleanup_failed six-key null'     => $this->envelope( false, 'cleanup_failed', null, 'failed' ) + array( 'rejections' => null ),
+			'cleanup_failed complete cleanup' => $this->envelope( false, 'cleanup_failed', null, 'complete' ),
+			'release_unavailable failed'      => $this->envelope( false, 'release_unavailable', null, 'failed' ),
+			'package_incompatible failed'     => $this->envelope( false, 'package_incompatible', null, 'failed' ) + array(
+				'rejections' => array(
+					array(
+						'reason' => 'digest_missing',
+						'detail' => null,
+					),
+				),
+			),
+		);
+
+		foreach ( $cases as $label => $envelope ) {
+			$provider = $this->provider( new PublicReleaseSourceFixture( $this->listing(), $envelope, array() ) );
+			try {
+				$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+				self::fail( 'Failed cleanup (' . $label . ') must throw RepositoryReleaseRejected.' );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( 'cleanup_failed', $rejection->primary_reason(), $label );
+				self::assertSame( array( 'cleanup_failed' ), $rejection->reasons(), $label );
+			}
+		}
+
+		// A malformed success envelope claiming cleanup_status => failed stays a 502 protocol failure.
+		$malformed = $this->envelope( true, 'release_inspected', $this->facts(), 'failed' );
+		try {
+			$this->provider( new PublicReleaseSourceFixture( $this->listing(), $malformed, array() ) )
+				->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+			self::fail( 'A malformed success envelope with failed cleanup must fail closed as 502.' );
+		} catch ( \RuntimeException $failure ) {
+			self::assertNotInstanceOf( RepositoryReleaseRejected::class, $failure );
+			self::assertSame( 502, $failure->getCode() );
+		}
+	}
+
+	public function test_operational_failure_envelopes_throw_provider_request_failed_across_inspection_and_acquisition(): void {
+		$repository  = new RepositoryReference( 'owner/example', '123456789', false, null );
+		$fingerprint = 'v2:' . str_repeat( 'b', 64 );
+		$codes       = array( 'operation_failed', 'provider_unavailable', 'runtime_not_ready', 'runtime_unavailable' );
+
+		foreach ( $codes as $code ) {
+			foreach ( array( 'not_applicable', 'complete' ) as $cleanup ) {
+				$envelope = $this->envelope( false, $code, null, $cleanup );
+				$provider = $this->provider( new PublicReleaseSourceFixture( $this->listing(), $envelope, $envelope ) );
+
+				foreach ( array( 'inspect', 'acquire', 'acquire_one_shot' ) as $operation ) {
+					try {
+						if ( 'inspect' === $operation ) {
+							$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+						} elseif ( 'acquire' === $operation ) {
+							$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
+						} else {
+							$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
+						}
+						self::fail( 'Operational envelope ' . $code . ' must throw ProviderRequestFailed for ' . $operation . '.' );
+					} catch ( ProviderRequestFailed $failure ) {
+						$carried = ProviderFailure::carried( $failure );
+						self::assertNotNull( $carried, $code . ':' . $operation );
+						self::assertSame( 'transport_other', $carried->reason, $code . ':' . $operation );
+						self::assertNull( $carried->http_status, $code . ':' . $operation );
+						self::assertNull( $carried->retry_after, $code . ':' . $operation );
+						self::assertSame( 'release_updater.' . $code, $carried->source_code, $code . ':' . $operation );
+					}
+				}
+			}
+		}
 	}
 
 	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override requires this exact name.
@@ -353,8 +420,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		try {
 			$provider->acquire_release( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 			self::fail( 'A reordered release-change failure was not mapped.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, $failure->reason );
+		} catch ( RepositoryReleaseRejected $failure ) {
+			self::assertSame( 'release_changed', $failure->primary_reason() );
 		}
 	}
 
@@ -365,18 +432,18 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		try {
 			$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', 'v1:' . str_repeat( 'b', 64 ), 'stable' );
 			self::fail( 'v1 was accepted.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::INVALID_RELEASE, $failure->reason );
+		} catch ( RepositoryReleaseRejected $failure ) {
+			self::assertSame( 'release_invalid', $failure->primary_reason() );
 			self::assertSame( 0, $source->acquire_calls ); }
 		try {
 			$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 			self::fail( 'failed cleanup was accepted.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED, $failure->reason ); }
+		} catch ( RepositoryReleaseRejected $failure ) {
+			self::assertSame( 'cleanup_failed', $failure->primary_reason() ); }
 	}
 
 	public function test_known_listing_failures_keep_fixed_meanings(): void {
-		$messages = array(
+		$messages     = array(
 			'invalid_configuration'         => 'GitHub release listing configuration is invalid.',
 			'invalid_release'               => 'The requested GitHub release is invalid.',
 			'runtime_not_ready'             => 'GitHub release listing runtime is not ready.',
@@ -392,6 +459,16 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			'operation_failed'              => 'GitHub release candidate listing failed.',
 			'cleanup_failed'                => 'GitHub release listing cleanup failed.',
 		);
+		$read_reasons = array(
+			'filesystem_unsupported'        => array( 'site_filesystem_unsupported', null ),
+			'credential_unavailable'        => array( 'credential_missing', null ),
+			'repository_access_unavailable' => array( 'repository_not_found_or_no_access', null ),
+			'rate_limited'                  => array( 'rate_limited', 'release_updater.rate_limited' ),
+			'operation_failed'              => array( 'transport_other', 'release_updater.operation_failed' ),
+			'provider_unavailable'          => array( 'transport_other', 'release_updater.provider_unavailable' ),
+			'runtime_not_ready'             => array( 'transport_other', 'release_updater.runtime_not_ready' ),
+			'runtime_unavailable'           => array( 'transport_other', 'release_updater.runtime_unavailable' ),
+		);
 		foreach ( $messages as $code => $message ) {
 			$result = $this->envelope( false, $code, null );
 			if ( 'rate_limited' === $code ) {
@@ -402,11 +479,16 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				$provider->list_release_candidates( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), 'stable' );
 				self::fail( 'A failed listing must not become a candidate list.' );
 			} catch ( \RuntimeException $failure ) {
-				$is_filesystem = 'filesystem_unsupported' === $code;
-				$expects_read  = in_array( $code, array( 'credential_unavailable', 'repository_access_unavailable', 'rate_limited', 'filesystem_unsupported' ), true );
-				self::assertSame( $message, $failure->getMessage(), $code );
-				self::assertSame( $is_filesystem ? 501 : 502, $failure->getCode(), $code );
-				self::assertSame( $expects_read, $failure instanceof RepositoryReleaseReadUnavailable, $code );
+				if ( isset( $read_reasons[ $code ] ) ) {
+					self::assertInstanceOf( ProviderRequestFailed::class, $failure, $code );
+					self::assertSame( $read_reasons[ $code ][0], $failure->failure->reason, $code );
+					self::assertSame( $read_reasons[ $code ][1], $failure->failure->source_code, $code );
+					self::assertNull( $failure->failure->http_status, $code );
+				} else {
+					self::assertNotInstanceOf( ProviderRequestFailed::class, $failure, $code );
+					self::assertSame( $message, $failure->getMessage(), $code );
+					self::assertSame( 502, $failure->getCode(), $code );
+				}
 				self::assertNull( $failure->getPrevious() );
 			}
 		}
@@ -427,9 +509,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			try {
 				$provider->list_release_candidates( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), 'stable' );
 				self::fail( 'Rate limits must preserve the read fallback.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
-				self::assertSame( 'GitHub release listing is rate limited.', $failure->getMessage() );
-				self::assertSame( 502, $failure->getCode() );
+			} catch ( ProviderRequestFailed $failure ) {
+				self::assertSame( 429, $failure->getCode() );
 				$carried = ProviderFailure::carried( $failure );
 				self::assertNotNull( $carried );
 				self::assertSame( 'rate_limited', $carried->reason );
@@ -474,7 +555,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				$provider->list_release_candidates( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), 'stable' );
 				self::fail( 'Malformed failed envelopes must be rejected.' );
 			} catch ( \RuntimeException $failure ) {
-				self::assertNotInstanceOf( RepositoryReleaseReadUnavailable::class, $failure );
+				self::assertNotInstanceOf( ProviderRequestFailed::class, $failure );
 				self::assertSame( 'GitHub returned invalid release candidates.', $failure->getMessage() );
 				self::assertNull( $failure->getPrevious() );
 			}
@@ -488,8 +569,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		try {
 			$provider->inspect_release( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), '42', 'v1.2.3', 'stable' );
 			self::fail( 'The rate-limited inspection must stop.' );
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
-			self::assertSame( 'GitHub release inspection is rate limited.', $failure->getMessage() );
+		} catch ( ProviderRequestFailed $failure ) {
 			$carried = ProviderFailure::carried( $failure );
 			self::assertNotNull( $carried );
 			self::assertSame( 'rate_limited', $carried->reason );
@@ -511,8 +591,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				} else {
 					$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 				}
-				self::fail( 'Oversized rate limit must still throw RepositoryReleaseReadUnavailable for ' . $operation . '.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
+				self::fail( 'Oversized rate limit must still throw ProviderRequestFailed for ' . $operation . '.' );
+			} catch ( ProviderRequestFailed $failure ) {
 				$carried = ProviderFailure::carried( $failure );
 				self::assertNotNull( $carried, $operation );
 				self::assertSame( 'rate_limited', $carried->reason, $operation );
@@ -532,9 +612,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		try {
 			$this->provider( new PublicReleaseSourceFixture( array(), array(), $rate_limited ) )
 				->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
-			self::fail( 'acquire_release rate_limited must throw RepositoryReleaseReadUnavailable.' );
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
-			self::assertSame( 'GitHub release acquisition is rate limited.', $failure->getMessage() );
+			self::fail( 'acquire_release rate_limited must throw ProviderRequestFailed.' );
+		} catch ( ProviderRequestFailed $failure ) {
 			$carried = ProviderFailure::carried( $failure );
 			self::assertNotNull( $carried );
 			self::assertSame( 'rate_limited', $carried->reason );
@@ -548,18 +627,19 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			'multiple_package_zips' => 'package_asset_ambiguous',
 		) as $reason => $expected ) {
 			$envelope = $this->envelope( false, 'package_incompatible', null, 'complete' ) + array(
-				'rejection' => array(
-					'reason' => $reason,
-					'detail' => null,
+				'rejections' => array(
+					array(
+						'reason' => $reason,
+						'detail' => null,
+					),
 				),
 			);
 			try {
 				$this->provider( new PublicReleaseSourceFixture( array(), $envelope, array() ) )
 					->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 				self::fail( 'inspect_release package_incompatible must reject.' );
-			} catch ( RepositoryReleaseInspectionRejected $rejection ) {
-				self::assertSame( RepositoryReleaseInspectionRejected::INCOMPATIBLE, $rejection->reason );
-				self::assertSame( $expected, $rejection->detail );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( $expected, $rejection->primary_reason() );
 				self::assertSame( $expected, ProviderFailure::carried( $rejection )?->reason );
 			}
 
@@ -567,27 +647,27 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				$this->provider( new PublicReleaseSourceFixture( array(), array(), $envelope ) )
 					->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 				self::fail( 'acquire_release package_incompatible must reject.' );
-			} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-				self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, $rejection->reason );
-				self::assertSame( $expected, $rejection->detail );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( $expected, $rejection->primary_reason() );
 				self::assertSame( $expected, ProviderFailure::carried( $rejection )?->reason );
 			}
 		}
 
-		// acquire_release() maps tag_mismatch to CHANGED just like acquire_release_one_shot().
+		// acquire_release() maps tag_mismatch to release_changed just like acquire_release_one_shot().
 		$tag_mismatch = $this->envelope( false, 'package_incompatible', null, 'complete' ) + array(
-			'rejection' => array(
-				'reason' => 'tag_mismatch',
-				'detail' => null,
+			'rejections' => array(
+				array(
+					'reason' => 'tag_mismatch',
+					'detail' => null,
+				),
 			),
 		);
 		try {
 			$this->provider( new PublicReleaseSourceFixture( array(), array(), $tag_mismatch ) )
 				->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
-			self::fail( 'acquire_release tag_mismatch must reject as CHANGED.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, $rejection->reason );
-			self::assertNull( $rejection->detail );
+			self::fail( 'acquire_release tag_mismatch must reject as release_changed.' );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'release_changed', $rejection->primary_reason() );
 		}
 	}
 
@@ -618,9 +698,6 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			public function credential_material( ?string $id = null ): ?array {
 				unset( $id );
 				throw new \RuntimeException( 'sidecar-secret-canary' );
-			}
-			public function has_webhook_profile(): bool {
-				return false;
 			}
 		};
 		$private_repo = new RepositoryReference( 'owner/example', '123456789', true, 'saved-profile' );
@@ -666,8 +743,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		) as $name => $call ) {
 			try {
 				$call( $guarded );
-				self::fail( 'Credential store failure must surface RepositoryReleaseReadUnavailable for ' . $name . '.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
+				self::fail( 'Credential store failure must surface ProviderRequestFailed for ' . $name . '.' );
+			} catch ( ProviderRequestFailed $failure ) {
 				self::assertSame( 'credential_store_unavailable', ProviderFailure::carried( $failure )?->reason, $name );
 				self::assertStringNotContainsString( 'sidecar-secret-canary', $failure->getMessage(), $name );
 			}
@@ -695,7 +772,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 
 	public function test_rate_limit_with_null_retry_uses_existing_read_fallback(): void {
 		$provider = $this->provider( new PublicReleaseSourceFixture( array_reverse( $this->envelope( false, 'rate_limited', null ), true ), $this->envelope( true, 'release_inspected', $this->facts(), 'complete' ), $this->envelope( false, 'operation_failed', null ) ) );
-		$this->expectException( RepositoryReleaseReadUnavailable::class );
+		$this->expectException( ProviderRequestFailed::class );
 		$provider->list_release_candidates( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), 'stable' );
 	}
 
@@ -789,8 +866,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			try {
 				$this->provider( $source )->acquire_release( 'plugin', new RepositoryReference( 'owner/example', '123456789', false, null ), '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 				self::fail( 'A failed first discard must remain a cleanup failure.' );
-			} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-				self::assertSame( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED, $failure->reason );
+			} catch ( RepositoryReleaseRejected $failure ) {
+				self::assertSame( 'cleanup_failed', $failure->primary_reason() );
 			}
 			self::assertSame( 1, $source->acquire_calls );
 			self::assertSame( 1, $fixture->discard_calls );
@@ -846,7 +923,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		try {
 			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'Repository identity mismatch must fail inspection with a typed failure.' );
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
+		} catch ( ProviderRequestFailed $failure ) {
 			self::assertSame( 409, $failure->getCode() );
 			self::assertStringNotContainsString( '987654321', $failure->getMessage() );
 			self::assertStringNotContainsString( '123456789', $failure->getMessage() );
@@ -862,7 +939,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			try {
 				$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 				self::fail( 'Repository identity mismatch must fail acquisition with a typed failure.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
+			} catch ( ProviderRequestFailed $failure ) {
 				self::assertSame( 409, $failure->getCode() );
 				self::assertStringNotContainsString( '987654321', $failure->getMessage() );
 				self::assertStringNotContainsString( '123456789', $failure->getMessage() );
@@ -902,8 +979,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			try {
 				$cleanup_provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 				self::fail( 'A failed discard during identity mismatch must remain a cleanup failure.' );
-			} catch ( RepositoryReleaseAcquisitionRejected $failure ) {
-				self::assertSame( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED, $failure->reason );
+			} catch ( RepositoryReleaseRejected $failure ) {
+				self::assertSame( 'cleanup_failed', $failure->primary_reason() );
 			}
 			self::assertSame( 1, $cleanup_artifact->discard_calls );
 		} finally {
@@ -926,7 +1003,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 					$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 				}
 				self::fail( 'repository_identity_changed envelope must throw for ' . $operation . '.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
+			} catch ( ProviderRequestFailed $failure ) {
 				self::assertSame( 409, $failure->getCode(), $operation );
 				$carried = ProviderFailure::carried( $failure );
 				self::assertNotNull( $carried );
@@ -989,7 +1066,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			$provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'Malformed repository_identity must fail inspection closed.' );
 		} catch ( \RuntimeException $failure ) {
-			self::assertNotInstanceOf( RepositoryReleaseReadUnavailable::class, $failure );
+			self::assertNotInstanceOf( ProviderRequestFailed::class, $failure );
 			self::assertSame( 502, $failure->getCode() );
 			self::assertSame( 'GitHub returned invalid release inspection evidence.', $failure->getMessage() );
 		}
@@ -999,7 +1076,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 				$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', 'v2:' . str_repeat( 'b', 64 ), 'stable' );
 				self::fail( 'Malformed repository_identity must fail acquisition closed.' );
 			} catch ( \RuntimeException $failure ) {
-				self::assertNotInstanceOf( RepositoryReleaseReadUnavailable::class, $failure );
+				self::assertNotInstanceOf( ProviderRequestFailed::class, $failure );
 				self::assertSame( 502, $failure->getCode() );
 				self::assertSame( 'GitHub returned invalid release acquisition evidence.', $failure->getMessage() );
 			}
@@ -1015,7 +1092,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 	public function test_one_shot_acquisition_maps_envelopes_failures_rate_limits_and_cleanup(): void {
 		$repository = new RepositoryReference( 'owner/example', '123456789', false, null );
 
-		// Success with opt-in sixth rejection => null key and assurance_facts immutability flags.
+		// Success with opt-in sixth rejections => null key and assurance_facts immutability flags.
 		$path     = $this->archive();
 		$artifact = new PublicReleaseArtifactFixture( $path );
 		$facts    = $this->facts() + array(
@@ -1035,7 +1112,7 @@ final class PublicReleaseResultMappingTest extends TestCase {
 					'artifact'   => $artifact,
 				),
 				'retained'
-			) + array( 'rejection' => null )
+			) + array( 'rejections' => null )
 		);
 		$acquired = $this->provider( $source )->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 		self::assertSame( 1, $source->acquire_calls );
@@ -1044,33 +1121,34 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		self::assertFalse( $acquired->inspection->provenance_verified );
 		self::assertTrue( $acquired->artifact->discard() );
 
-		// release_changed maps to CHANGED (distinct from two-step acquire_release).
+		// release_changed maps to release_changed.
 		try {
 			$this->provider( new PublicReleaseSourceFixture( array(), array(), $this->envelope( false, 'release_changed', null, 'complete' ) ) )
 				->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
-			self::fail( 'One-shot release_changed must throw CHANGED.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, $rejection->reason );
+			self::fail( 'One-shot release_changed must throw release_changed.' );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'release_changed', $rejection->primary_reason() );
 		}
 
-		// package_incompatible carries detail and ProviderFailure for package_asset_missing / package_asset_ambiguous.
+		// package_incompatible carries ProviderFailure for package_asset_missing / package_asset_ambiguous.
 		foreach ( array(
 			'no_package_zip'        => 'package_asset_missing',
 			'multiple_package_zips' => 'package_asset_ambiguous',
 		) as $reason => $expected ) {
 			$envelope = $this->envelope( false, 'package_incompatible', null, 'complete' ) + array(
-				'rejection' => array(
-					'reason' => $reason,
-					'detail' => null,
+				'rejections' => array(
+					array(
+						'reason' => $reason,
+						'detail' => null,
+					),
 				),
 			);
 			try {
 				$this->provider( new PublicReleaseSourceFixture( array(), array(), $envelope ) )
 					->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 				self::fail( 'One-shot package_incompatible must reject.' );
-			} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-				self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, $rejection->reason );
-				self::assertSame( $expected, $rejection->detail );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( $expected, $rejection->primary_reason() );
 				self::assertSame( $expected, ProviderFailure::carried( $rejection )?->reason );
 			}
 		}
@@ -1081,9 +1159,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 		try {
 			$this->provider( new PublicReleaseSourceFixture( array(), array(), $rate_limited ) )
 				->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
-			self::fail( 'One-shot rate_limited must throw RepositoryReleaseReadUnavailable.' );
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
-			self::assertSame( 'GitHub release acquisition is rate limited.', $failure->getMessage() );
+			self::fail( 'One-shot rate_limited must throw ProviderRequestFailed.' );
+		} catch ( ProviderRequestFailed $failure ) {
 			$carried = ProviderFailure::carried( $failure );
 			self::assertNotNull( $carried );
 			self::assertSame( 'rate_limited', $carried->reason );
@@ -1091,13 +1168,13 @@ final class PublicReleaseResultMappingTest extends TestCase {
 			self::assertSame( 'release_updater.rate_limited', $carried->source_code );
 		}
 
-		// cleanup_status => failed throws CLEANUP_FAILED.
+		// cleanup_status => failed throws cleanup_failed.
 		try {
 			$this->provider( new PublicReleaseSourceFixture( array(), array(), $this->envelope( false, 'package_incompatible', null, 'failed' ) ) )
 				->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
-			self::fail( 'One-shot failed cleanup must throw CLEANUP_FAILED.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED, $rejection->reason );
+			self::fail( 'One-shot failed cleanup must throw cleanup_failed.' );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'cleanup_failed', $rejection->primary_reason() );
 		}
 
 		// Malformed fingerprint in one-shot evidence discards artifact and returns 502.
@@ -1253,8 +1330,8 @@ final class PublicReleaseResultMappingTest extends TestCase {
 							$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 						}
 						self::fail( 'Failed discard during superseded ' . $method . ' (' . $failure_mode . ') must throw cleanup_failed.' );
-					} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-						self::assertSame( RepositoryReleaseAcquisitionRejected::CLEANUP_FAILED, $rejection->reason, $method . ':' . $failure_mode );
+					} catch ( RepositoryReleaseRejected $rejection ) {
+						self::assertSame( 'cleanup_failed', $rejection->primary_reason(), $method . ':' . $failure_mode );
 						self::assertStringNotContainsString( 'discard-exception-canary', $rejection->getMessage(), $method . ':' . $failure_mode );
 					}
 					self::assertSame( 1, $artifact->discard_calls, $method . ':' . $failure_mode );

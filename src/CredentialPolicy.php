@@ -7,10 +7,12 @@ namespace RAN\BoosterGitHubProvider\V1;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
-use RAN\RepositoryProvider\SubmittedCredentialValidator;
 use RuntimeException;
 
-final readonly class CredentialPolicy implements ProviderCredentialPolicy, SubmittedCredentialValidator {
+/**
+ * GitHub credential normalization, constant resolution, and submission validation policy.
+ */
+final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 
 	private const TOKEN_CONSTANT  = 'RAN_BOOSTER_GITHUB_TOKEN';
 	private const MIN_TOKEN_BYTES = 40;

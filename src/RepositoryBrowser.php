@@ -29,7 +29,7 @@ use RuntimeException;
  * The token is used only in the server-side request and is never included in
  * the returned repository data or in exception messages.
  */
-class RepositoryBrowser {
+final class RepositoryBrowser {
 
 	const API_URL         = 'https://api.github.com/user/repos';
 	const PUBLIC_API_BASE = 'https://api.github.com';

@@ -5,11 +5,16 @@ a failed result. Each known failure code has fixed copy. Unknown codes, extra or
 missing keys, invalid retry values and non-listing cleanup states remain invalid
 candidate data. Failed listings never become empty candidate lists.
 
-Credential, repository-access and rate-limit failures retain
-`RepositoryReleaseReadUnavailable`, preserving Core's existing read fallback.
-Other failures remain operational exceptions. The updater's coarse codes do not
-prove a particular HTTP status, missing credential, expired credential, transport
-cause, superseded operation or missing release asset; the provider does not guess.
+Credential, repository-access, rate-limit, and operational/runtime release-updater
+failures (`operation_failed`, `provider_unavailable`, `runtime_not_ready`,
+`runtime_unavailable`) throw `ProviderRequestFailed`, preserving Core's existing
+read fallback and typed failure handling. Operational/runtime envelopes map to
+`transport_other` with `release_updater.<code>` as `source_code` without inventing
+an HTTP status or specific transport cause. Listing-inapplicable codes and
+malformed envelopes remain plain operational exceptions. The updater's coarse codes
+do not prove a particular HTTP status, missing credential, expired credential,
+transport cause, superseded operation or missing release asset; the provider does
+not guess.
 
 For a valid `rate_limited` listing envelope, positive integer retry delays are
 clamped to 86400 seconds. Null means no delay was supplied. Zero, negative,

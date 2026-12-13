@@ -168,8 +168,19 @@ final class SourceCodeEmissionTest extends TestCase {
 				self::assertSame( 30, $failure->retry_after );
 				self::assertNull( $failure->http_status );
 				self::assertSame( 'release_updater.rate_limited', $failure->source_code );
+			} elseif ( 'credential_unavailable' === $code ) {
+				self::assertInstanceOf( ProviderFailure::class, $failure );
+				self::assertSame( 'credential_missing', $failure->reason );
+				self::assertNull( $failure->source_code );
+			} elseif ( 'repository_access_unavailable' === $code ) {
+				self::assertInstanceOf( ProviderFailure::class, $failure );
+				self::assertSame( 'repository_not_found_or_no_access', $failure->reason );
+				self::assertNull( $failure->source_code );
 			} else {
-				self::assertNull( $failure );
+				self::assertInstanceOf( ProviderFailure::class, $failure );
+				self::assertSame( 'transport_other', $failure->reason );
+				self::assertNull( $failure->http_status );
+				self::assertSame( 'release_updater.operation_failed', $failure->source_code );
 			}
 		}
 	}

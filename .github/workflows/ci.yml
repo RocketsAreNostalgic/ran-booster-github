@@ -90,7 +90,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.5']
+        php: ['8.3', '8.5']
     permissions:
       contents: read
     services:
@@ -115,11 +115,11 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Check out Example consumer source
-        # Strategy X beta.53 prep PR #22 ahead of v1.0.0-beta.53 publication.
+        # Strategy X beta.55 prep PR #24 ahead of v1.0.0-beta.55 publication.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-booster-github-example
-          ref: b86b30f692ebd09659aa395747126fa29b880fd9
+          ref: 853b5c71183d0901e09b1a20de87a423371cefb2
           persist-credentials: false
           path: example
 
@@ -177,28 +177,28 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Check out certified Booster host
-        # Core main e6b6124f (beta.53 Strategy X certification): Provider API15, RepositoryWebhookLifecycle v4.
+        # Core feat/beta55-provider-api-16 7a203ed0 (beta.55 Strategy X certification): Provider API16, RepositoryWebhookLifecycle v4.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-booster
-          ref: e6b6124fa996ff690b3e95e39d63cecb9b5ce30a
+          ref: 7a203ed0ae560de278d18cdf7e86d03f626a5ef6
           persist-credentials: false
           path: booster
 
       - name: Verify exact source and host revisions
         env:
           RAN_EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          RAN_BOOSTER_HOST_SHA: e6b6124fa996ff690b3e95e39d63cecb9b5ce30a
+          RAN_BOOSTER_HOST_SHA: 7a203ed0ae560de278d18cdf7e86d03f626a5ef6
         run: |
           set -euo pipefail
           test -n "$RAN_EXPECTED_SHA"
           test "$(git -C provider rev-parse HEAD)" = "$RAN_EXPECTED_SHA"
           test "$(git -C booster rev-parse HEAD)" = "$RAN_BOOSTER_HOST_SHA"
 
-      - name: Set up PHP 8.2
+      - name: Set up PHP 8.3
         uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           coverage: none
 
       - name: Verify current host boundary
@@ -214,7 +214,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        php: ['8.2', '8.5']
+        php: ['8.3', '8.5']
     permissions:
       contents: read
     steps:
@@ -275,18 +275,18 @@ jobs:
         run: bash scripts/ci-quality-phase.sh baseline
 
       - name: Check out certified Booster host
-        # Core main e6b6124f (beta.53 Strategy X certification): Provider API15, RepositoryWebhookLifecycle v4.
+        # Core feat/beta55-provider-api-16 7a203ed0 (beta.55 Strategy X certification): Provider API16, RepositoryWebhookLifecycle v4.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-booster
-          ref: e6b6124fa996ff690b3e95e39d63cecb9b5ce30a
+          ref: 7a203ed0ae560de278d18cdf7e86d03f626a5ef6
           persist-credentials: false
           path: booster
 
       - name: Run certified-host quality aggregate
         env:
           RAN_EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          RAN_BOOSTER_HOST_SHA: e6b6124fa996ff690b3e95e39d63cecb9b5ce30a
+          RAN_BOOSTER_HOST_SHA: 7a203ed0ae560de278d18cdf7e86d03f626a5ef6
           RAN_BOOSTER_CORE_PATH: ${{ github.workspace }}/booster
           RAN_CI_PHASE_STATE: ${{ runner.temp }}/provider-phase-${{ matrix.php }}
         working-directory: provider

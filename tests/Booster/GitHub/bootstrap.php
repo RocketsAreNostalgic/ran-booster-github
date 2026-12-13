@@ -18,6 +18,7 @@ spl_autoload_register(
 		$prefixes = array(
 			'RAN\\BoosterGitHubProvider\\V1\\Tests\\Booster\\GitHub\\' => __DIR__ . '/',
 			'RAN\\BoosterGitHubProvider\\V1\\' => $ran_provider_root . '/src/',
+			'RAN\\Extension\\'                 => $ran_booster_root . '/RAN/Extension/',
 			'RAN\\RepositoryProvider\\'        => $ran_booster_root . '/RAN/RepositoryProvider/',
 			'RAN\\AddOn\\WebhookAssistance\\'  => $ran_booster_root . '/RAN/AddOn/WebhookAssistance/',
 			'RAN\\Admin\\Interaction\\'        => $ran_booster_root . '/RAN/Admin/Interaction/',

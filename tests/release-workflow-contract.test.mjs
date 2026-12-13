@@ -39,7 +39,7 @@ test("canonical CI authenticates shared exact-head candidate dispatch", () => {
 
 test("Provider pilot preserves phase ordering, runtime matrix and fail-closed terminal quality", () => {
   const implementation = ciWorkflow.slice(ciWorkflow.indexOf("  implementation:"), ciWorkflow.indexOf("  quality:"));
-  assert.match(implementation, /php: \['8.2', '8.5'\]/);
+  assert.match(implementation, /php: \['8.3', '8.5'\]/);
   assert.match(implementation, /fail-fast: false/);
   assert.match(implementation, /permissions:\n      contents: read/);
   assert.match(implementation, /pull_request_target/);
@@ -74,7 +74,7 @@ test("actual terminal shell rejects failed, skipped, cancelled and missing prere
 
 test("one Example consumer proves the exact unreleased package in a disposable host", () => {
   const consumer = ciWorkflow.slice(ciWorkflow.indexOf("  consumer:"), ciWorkflow.indexOf("  host-contract:"));
-  assert.match(consumer, /php: \['8.2', '8.5'\]/);
+  assert.match(consumer, /php: \['8.3', '8.5'\]/);
   assert.match(consumer, /repository: RocketsAreNostalgic\/ran-booster-github-example\n\s+ref: [a-f0-9]{40}\n/);
   assert.match(consumer, /github\.event\.pull_request\.head\.sha \|\| github\.sha/);
   assert.match(consumer, /example\/host-contract\.json/);

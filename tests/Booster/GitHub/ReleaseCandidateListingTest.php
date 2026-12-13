@@ -14,10 +14,10 @@ use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
+use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RuntimeException;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\NeutralReleaseUpdaterFixtures;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
@@ -186,15 +186,16 @@ final class ReleaseCandidateListingTest extends TestCase {
 		$GLOBALS['ran_booster_release_filesystem_method'] = 'ftpext';
 		$credentials                                      = new RepositoryResolverSecretsStub( array( 'private-release' => 'secret-token' ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionCode( 501 );
-		$this->expectExceptionMessage( 'GitHub release listing requires a direct filesystem.' );
+		$this->expectException( ProviderRequestFailed::class );
 		try {
 			$this->provider( $credentials )->list_release_candidates(
 				'plugin',
 				new RepositoryReference( 'owner/private-example', '123456789', true, 'private-release' ),
 				'stable'
 			);
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'site_filesystem_unsupported', $failure->failure->reason );
+			throw $failure;
 		} finally {
 			self::assertSame( array(), $credentials->lookups );
 			self::assertSame( array(), NeutralReleaseUpdaterFixtures::requests() );
@@ -205,15 +206,16 @@ final class ReleaseCandidateListingTest extends TestCase {
 		$GLOBALS['wp_filesystem'] = new \stdClass(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Test-only current non-direct filesystem fixture.
 		$credentials              = new RepositoryResolverSecretsStub( array( 'private-release' => 'secret-token' ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionCode( 501 );
-		$this->expectExceptionMessage( 'GitHub release listing requires a direct filesystem.' );
+		$this->expectException( ProviderRequestFailed::class );
 		try {
 			$this->provider( $credentials )->list_release_candidates(
 				'plugin',
 				new RepositoryReference( 'owner/private-example', '123456789', true, 'private-release' ),
 				'stable'
 			);
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'site_filesystem_unsupported', $failure->failure->reason );
+			throw $failure;
 		} finally {
 			self::assertSame( array(), $credentials->lookups );
 			self::assertSame( array(), NeutralReleaseUpdaterFixtures::requests() );
@@ -223,26 +225,36 @@ final class ReleaseCandidateListingTest extends TestCase {
 	public function test_operational_listing_failure_is_redacted(): void {
 		NeutralReleaseUpdaterFixtures::queue( array( NeutralReleaseUpdaterFixtures::response( 500, array( 'message' => 'upstream-secret-message' ) ) ) );
 
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'GitHub release candidate listing failed.' );
-		$this->provider( new RepositoryResolverSecretsStub() )->list_release_candidates(
-			'plugin',
-			new RepositoryReference( 'owner/example', '123456789', false, null ),
-			'stable'
-		);
+		try {
+			$this->provider( new RepositoryResolverSecretsStub() )->list_release_candidates(
+				'plugin',
+				new RepositoryReference( 'owner/example', '123456789', false, null ),
+				'stable'
+			);
+			self::fail( 'Operational listing failure must throw ProviderRequestFailed.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertStringNotContainsString( 'upstream-secret-message', $failure->getMessage() );
+			self::assertSame( 'transport_other', $failure->failure->reason );
+			self::assertNull( $failure->failure->http_status );
+			self::assertNull( $failure->failure->retry_after );
+			self::assertSame( 'release_updater.operation_failed', $failure->failure->source_code );
+		}
 	}
 
 	#[DataProvider( 'unavailable_status_provider' )]
 	public function test_repository_access_failure_preserves_fallback_signal( int $status ): void {
 		NeutralReleaseUpdaterFixtures::queue( array( NeutralReleaseUpdaterFixtures::response( $status, array( 'message' => 'upstream-secret-message' ) ) ) );
 
-		$this->expectException( RepositoryReleaseReadUnavailable::class );
-		$this->expectExceptionMessage( 'GitHub release candidate access is unavailable.' );
-		$this->provider( new RepositoryResolverSecretsStub() )->list_release_candidates(
-			'plugin',
-			new RepositoryReference( 'owner/example', '123456789', false, null ),
-			'stable'
-		);
+		try {
+			$this->provider( new RepositoryResolverSecretsStub() )->list_release_candidates(
+				'plugin',
+				new RepositoryReference( 'owner/example', '123456789', false, null ),
+				'stable'
+			);
+			self::fail( 'Access failure must throw ProviderRequestFailed.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'repository_not_found_or_no_access', $failure->failure->reason );
+		}
 	}
 
 	/** @return iterable<string,array{0:int}> */
@@ -252,7 +264,7 @@ final class ReleaseCandidateListingTest extends TestCase {
 		yield 'concealed or missing repository' => array( 404 );
 	}
 
-	public function test_rate_limit_preserves_fallback_while_transport_failure_stays_operational(): void {
+	public function test_rate_limit_and_transport_failures_carry_typed_provider_request_failed(): void {
 		foreach ( array(
 			NeutralReleaseUpdaterFixtures::response( 429, array(), array( 'retry-after' => '30' ) ),
 			new \WP_Error( 'http_request_failed', 'upstream-secret-message' ),
@@ -264,35 +276,41 @@ final class ReleaseCandidateListingTest extends TestCase {
 					new RepositoryReference( 'owner/example', '123456789', false, null ),
 					'stable'
 				);
-				self::fail( 'Repository read failures must preserve the fallback signal.' );
-			} catch ( \RuntimeException $exception ) {
+				self::fail( 'Repository read failures must throw ProviderRequestFailed.' );
+			} catch ( ProviderRequestFailed $exception ) {
+				self::assertStringNotContainsString( 'upstream-secret-message', $exception->getMessage() );
+				$carried = ProviderFailure::carried( $exception );
+				self::assertNotNull( $carried );
 				if ( $failure instanceof \WP_Error ) {
-					self::assertNotInstanceOf( RepositoryReleaseReadUnavailable::class, $exception );
-					self::assertSame( 'GitHub release candidate listing failed.', $exception->getMessage() );
+					self::assertSame( 'transport_other', $carried->reason );
+					self::assertNull( $carried->retry_after );
+					self::assertNull( $carried->http_status );
+					self::assertSame( 'release_updater.operation_failed', $carried->source_code );
 				} else {
-					self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $exception );
-					self::assertSame( 'GitHub release listing is rate limited.', $exception->getMessage() );
-					$carried = \RAN\RepositoryProvider\ProviderFailure::carried( $exception );
-					self::assertNotNull( $carried );
 					self::assertSame( 'rate_limited', $carried->reason );
 					self::assertSame( 30, $carried->retry_after );
 					self::assertNull( $carried->http_status );
+					self::assertSame( 'release_updater.rate_limited', $carried->source_code );
 				}
 			}
 		}
 	}
 
-	private function provider( RepositoryResolverSecretsStub $credentials ): RepositoryReleaseCandidateListing {
+	private function provider( RepositoryResolverSecretsStub $credentials ): RepositoryReleaseSupport {
 		$provider = GitHubProvider::create(
 			$credentials,
 			new class() implements AuthenticatedWebhookDeliveryEvidenceReader {
 				public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 					return null;
 				}
+
+				public function has_webhook_profile(): bool {
+					return false;
+				}
 			},
 			NeutralReleaseUpdaterFixtures::registrar()
 		);
-		self::assertInstanceOf( RepositoryReleaseCandidateListing::class, $provider );
+		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
 
 		return $provider;
 	}

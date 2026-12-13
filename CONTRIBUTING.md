@@ -2,7 +2,7 @@
 
 This package follows the Rockets Are Nostalgic `php-library` engineering baseline.
 
-The canonical local gate requires PHP 8.2+ with Composer and Node **24.21.0**. Node is used only for the maintained release-control scripts/tests; this repository still has no frontend toolchain.
+The canonical local gate requires PHP 8.3+ with Composer and Node **24.21.0**. Node is used only for the maintained release-control scripts/tests; this repository still has no frontend toolchain.
 
 Install only from the tracked lock and run the canonical local gate before opening a pull request:
 
@@ -27,11 +27,11 @@ certified Booster checkout pinned in [CI](.github/workflows/ci.yml):
 ```bash
 export RAN_BOOSTER_CORE_PATH=/path/to/ran-booster
 # Match the certified host pinned in .github/workflows/ci.yml.
-test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = e6b6124fa996ff690b3e95e39d63cecb9b5ce30a &&
+test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = 7a203ed0ae560de278d18cdf7e86d03f626a5ef6 &&
   composer check:host
 ```
 
-This exact host is Core `main` `e6b6124f` (`beta.53` Strategy X certification), supplying Provider API 15 and
+This exact host is Core `7a203ed0` (`beta.55` Strategy X certification), supplying Provider API 16 and
 `RepositoryWebhookLifecycle` v4. PHPStan blocks at level 8 over default-inclusive production and development
 profiles, including `tests/foundation-contract.php`, with unchanged WordPress extension, bootstrap
 files and PHPDoc certainty setting. No baseline or ignore list is introduced.

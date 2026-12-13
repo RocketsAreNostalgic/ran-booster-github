@@ -107,6 +107,15 @@ final readonly class WebhookPolicy implements ProviderWebhookPolicy {
 		return 0 === strcasecmp( trim( $target, '/' ), trim( $repository_locator, '/' ) );
 	}
 
+	public function repository_webhook_settings_url( string $locator ): string {
+		$encoded = GitHubRepositoryIdentity::encode_repository( $locator );
+		if ( null === $encoded ) {
+			throw new RuntimeException( 'GitHub repository names must use the owner/repository form.' );
+		}
+
+		return 'https://github.com/' . $encoded . '/settings/hooks';
+	}
+
 	private function assert_secret( #[\SensitiveParameter] string $secret ): void {
 		if ( strlen( $secret ) < 32 || strlen( $secret ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ) ) {
 			// Closed reason maps to fixed administrator-safe copy.
