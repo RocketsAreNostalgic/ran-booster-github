@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.36](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.35...v1.0.0-beta.36) (2026-12-13)
+
+
+### Bug Fixes
+
+* harden webhook ssl/size checks and pre-install repo id ([#180](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/180)) ([70c662f](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/70c662fad9d98c022b3a18d8a0bd0d596be8f377))
+
 ## [1.0.0-beta.35](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.34...v1.0.0-beta.35) (2026-12-13)
 
 
