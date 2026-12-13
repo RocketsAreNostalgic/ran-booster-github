@@ -446,6 +446,7 @@ final class RepositoryWebhookClientTest extends TestCase {
 			'config' => array(
 				'url'          => self::URL,
 				'content_type' => 'json',
+				'insecure_ssl' => '0',
 			),
 		);
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
@@ -496,6 +497,7 @@ final class RepositoryWebhookClientTest extends TestCase {
 			'config' => array(
 				'url'          => self::URL,
 				'content_type' => 'json',
+				'insecure_ssl' => '0',
 			),
 		);
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
@@ -546,6 +548,7 @@ final class RepositoryWebhookClientTest extends TestCase {
 			'config' => array(
 				'url'          => self::URL,
 				'content_type' => 'json',
+				'insecure_ssl' => '0',
 			),
 		);
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
@@ -944,6 +947,235 @@ final class RepositoryWebhookClientTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string, array{bool, mixed, 'matched'|'mismatched'|'unknown'}> */
+	public static function insecure_ssl_cases(): iterable {
+		yield 'enabled string zero' => array( true, '0', 'matched' );
+		yield 'enabled int zero' => array( true, 0, 'matched' );
+		yield 'disabled string one' => array( true, '1', 'mismatched' );
+		yield 'disabled int one' => array( true, 1, 'mismatched' );
+		yield 'disabled bool true' => array( true, true, 'mismatched' );
+		yield 'missing key' => array( false, null, 'unknown' );
+		yield 'null value' => array( true, null, 'unknown' );
+		yield 'empty string' => array( true, '', 'unknown' );
+		yield 'bool false is non-canonical' => array( true, false, 'unknown' );
+		yield 'malformed string false' => array( true, 'false', 'unknown' );
+		yield 'malformed string true' => array( true, 'true', 'unknown' );
+		yield 'malformed string two' => array( true, '2', 'unknown' );
+		yield 'malformed int two' => array( true, 2, 'unknown' );
+		yield 'malformed array' => array( true, array(), 'unknown' );
+	}
+
+	/** @param 'matched'|'mismatched'|'unknown' $expected */
+	#[DataProvider( 'insecure_ssl_cases' )]
+	public function test_insecure_ssl_setting_is_checked_across_validate_ping_and_upsert_readback(
+		bool $include_key,
+		mixed $value,
+		string $expected
+	): void {
+		$hook = $this->hook( 55, self::URL );
+		if ( $include_key ) {
+			$hook['config']['insecure_ssl'] = $value;
+		} else {
+			unset( $hook['config']['insecure_ssl'] );
+		}
+
+		$expected_keys = array( 'endpoint', 'events', 'content_type', 'active' );
+
+		// Validate (check).
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repo_ok(),
+				$this->response( 200, array( $hook ) ),
+			)
+		);
+		$check = ( new RepositoryWebhookClient() )->check( self::ID, self::REPO, self::URL, self::TOKEN );
+		self::assertSame( $expected_keys, array_keys( $check->to_array()['configuration'] ) );
+		if ( 'matched' === $expected ) {
+			self::assertSame( 'succeeded', $check->state() );
+			self::assertSame( 'configuration_confirmed', $check->code() );
+		} elseif ( 'mismatched' === $expected ) {
+			self::assertSame( 'succeeded', $check->state() );
+			self::assertSame( 'configuration_drift', $check->code() );
+		} else {
+			self::assertSame( 'failed', $check->state() );
+			self::assertSame( 'hook_readback_invalid', $check->code() );
+		}
+
+		// Ping refuses drifted or unknown SSL verification without calling /pings.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repo_ok(),
+				$this->response( 200, array( $hook ) ),
+				$this->response( 204, array() ),
+			)
+		);
+		$ping          = ( new RepositoryWebhookClient() )->ping( self::ID, self::REPO, self::URL, self::TOKEN );
+		$ping_requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertSame( $expected_keys, array_keys( $ping->to_array()['configuration'] ) );
+		if ( 'matched' === $expected ) {
+			self::assertSame( 'succeeded', $ping->state() );
+			self::assertSame( 'ping_requested', $ping->code() );
+			self::assertCount( 3, $ping_requests );
+		} elseif ( 'mismatched' === $expected ) {
+			self::assertSame( 'failed', $ping->state() );
+			self::assertSame( 'hook_ownership_mismatch', $ping->code() );
+			self::assertCount( 2, $ping_requests );
+		} else {
+			self::assertSame( 'failed', $ping->state() );
+			self::assertSame( 'hook_readback_invalid', $ping->code() );
+			self::assertCount( 2, $ping_requests );
+		}
+
+		// Upsert create readback (configured_result).
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repo_ok(),
+				$this->response( 200, array() ),
+				$this->response( 201, $hook ),
+				$this->response( 200, $hook ),
+			)
+		);
+		$created = ( new RepositoryWebhookClient() )->upsert( self::ID, self::REPO, self::URL, self::TOKEN, self::SECRET );
+		self::assertSame( $expected_keys, array_keys( $created->to_array()['configuration'] ) );
+		if ( 'matched' === $expected ) {
+			self::assertSame( 'succeeded', $created->state() );
+			self::assertSame( 'configured_pending_delivery', $created->code() );
+		} elseif ( 'mismatched' === $expected ) {
+			self::assertSame( 'partial', $created->state() );
+			self::assertSame( 'configuration_readback_mismatch', $created->code() );
+		} else {
+			self::assertSame( 'ambiguous', $created->state() );
+			self::assertSame( 'configuration_readback_invalid', $created->code() );
+		}
+
+		// Upsert repair still matches by URL and repairs via PATCH, then verifies readback.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repo_ok(),
+				$this->response( 200, array( $hook ) ),
+				$this->response( 200, $hook ),
+				$this->response( 200, $hook ),
+			)
+		);
+		$repaired        = ( new RepositoryWebhookClient() )->upsert( self::ID, self::REPO, self::URL, self::TOKEN, self::SECRET );
+		$repair_requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertSame( array( 'GET', 'GET', 'PATCH', 'GET' ), array_column( array_column( $repair_requests, 'arguments' ), 'method' ) );
+		self::assertSame( $expected_keys, array_keys( $repaired->to_array()['configuration'] ) );
+		if ( 'matched' === $expected ) {
+			self::assertSame( 'succeeded', $repaired->state() );
+			self::assertSame( 'repaired_pending_delivery', $repaired->code() );
+		} elseif ( 'mismatched' === $expected ) {
+			self::assertSame( 'partial', $repaired->state() );
+			self::assertSame( 'configuration_readback_mismatch', $repaired->code() );
+		} else {
+			self::assertSame( 'ambiguous', $repaired->state() );
+			self::assertSame( 'configuration_readback_invalid', $repaired->code() );
+		}
+	}
+
+	public function test_every_outbound_webhook_api_request_sets_a_positive_response_size_limit(): void {
+		$hook             = $this->hook( 55, self::URL );
+		$observed_methods = array();
+		$observed_pings   = false;
+		$observed_comp    = false;
+
+		$scenarios = array(
+			'upsert-create'     => array(
+				'action'    => 'upsert',
+				'responses' => array(
+					$this->repo_ok(),
+					$this->response( 200, array() ),
+					$this->response( 201, $hook ),
+					$this->response( 200, $hook ),
+				),
+			),
+			'upsert-compensate' => array(
+				'action'    => 'upsert',
+				'responses' => array(
+					$this->repo_ok(),
+					$this->response( 200, array() ),
+					$this->response( 201, $hook ),
+					$this->response( 503, array() ),
+					$this->response( 204, array() ),
+					$this->response( 404, array() ),
+				),
+			),
+			'upsert-repair'     => array(
+				'action'    => 'upsert',
+				'responses' => array(
+					$this->repo_ok(),
+					$this->response( 200, array( $hook ) ),
+					$this->response( 200, $hook ),
+					$this->response( 200, $hook ),
+				),
+			),
+			'check'             => array(
+				'action'    => 'check',
+				'responses' => array(
+					$this->repo_ok(),
+					$this->response( 200, array( $hook ) ),
+				),
+			),
+			'ping'              => array(
+				'action'    => 'ping',
+				'responses' => array(
+					$this->repo_ok(),
+					$this->response( 200, array( $hook ) ),
+					$this->response( 204, array() ),
+				),
+			),
+			'delete'            => array(
+				'action'    => 'delete',
+				'responses' => array(
+					$this->repo_ok(),
+					$this->response( 200, array( $hook ) ),
+					$this->response( 204, array() ),
+					$this->response( 200, array() ),
+				),
+			),
+		);
+
+		foreach ( $scenarios as $label => $scenario ) {
+			\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( $scenario['responses'] );
+			$this->invoke( $scenario['action'] );
+			$requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+			self::assertCount( count( $scenario['responses'] ), $requests, $label );
+
+			foreach ( $requests as $index => $request ) {
+				$method = $request['arguments']['method'] ?? '';
+				$limit  = $request['arguments']['limit_response_size'] ?? null;
+				self::assertIsString( $method, $label . ':' . $index );
+				self::assertIsInt( $limit, $label . ':' . $index . ' (' . $method . ')' );
+				self::assertGreaterThan( 0, $limit, $label . ':' . $index . ' (' . $method . ') must never pass limit_response_size <= 0.' );
+				self::assertLessThanOrEqual( 262144, $limit, $label . ':' . $index . ' (' . $method . ')' );
+
+				$observed_methods[ $method ] = true;
+				if ( 'POST' === $method && str_ends_with( $request['url'], '/pings' ) ) {
+					$observed_pings = true;
+					self::assertSame( 65536, $limit, $label . ' POST /pings cap' );
+				}
+				if ( 'DELETE' === $method ) {
+					if ( 'upsert-compensate' === $label ) {
+						$observed_comp = true;
+					}
+					self::assertSame( 65536, $limit, $label . ' DELETE cap' );
+				}
+			}
+		}
+
+		self::assertSame(
+			array( 'DELETE', 'GET', 'PATCH', 'POST' ),
+			array_values(
+				array_intersect(
+					array( 'DELETE', 'GET', 'PATCH', 'POST' ),
+					array_keys( $observed_methods )
+				)
+			)
+		);
+		self::assertTrue( $observed_pings, 'POST /pings must be covered.' );
+		self::assertTrue( $observed_comp, 'Compensation DELETE must be covered.' );
+	}
+
 	/** @param 'upsert'|'check'|'ping'|'delete' $action */
 	private function invoke( string $action ): RepositoryWebhookOperationResult {
 		$client = new RepositoryWebhookClient();
@@ -978,6 +1210,7 @@ final class RepositoryWebhookClientTest extends TestCase {
 			'config' => array(
 				'url'          => self::URL,
 				'content_type' => 'json',
+				'insecure_ssl' => '0',
 			),
 		);
 	}
@@ -991,6 +1224,7 @@ final class RepositoryWebhookClientTest extends TestCase {
 			'config' => array(
 				'url'          => $url,
 				'content_type' => 'json',
+				'insecure_ssl' => '0',
 			),
 		);
 	}

@@ -286,6 +286,13 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		return $this->browser->repository( $request->locator, $request->credential_id );
 	}
 
+	/**
+	 * Resolve a repository-bound immutable archive URL and attach a pre-install verifier that re-checks permanent repository identity.
+	 *
+	 * @throws RuntimeException      When repository identity or request inputs are invalid, or the operation guard aborts.
+	 * @throws StaleDeployment       When the expected branch head or selected commit no longer matches.
+	 * @throws ProviderRequestFailed When repository identity changed or GitHub could not be read.
+	 */
 	public function prepare_archive( ArchiveRequest $request ): PreparedArchive {
 		$repository = $request->repository;
 		$selected   = $request->selected_commit;
@@ -302,6 +309,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		}
 
 		$historical_verifier = null;
+		$branch_verifier     = null;
 		if ( null !== $selected ) {
 			if ( $repository->private && null === $repository->credential_id ) {
 				$this->assert_operation?->__invoke();
@@ -325,18 +333,21 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			if ( 1 !== preg_match( '/\A[0-9a-f]{40}\z/iD', $ref ) ) {
 				throw new RuntimeException( 'The GitHub deployment event does not contain a valid commit.', 400 );
 			}
-			$ref  = strtolower( $ref );
-			$head = $this->browser->branch_head(
-				$repository->locator,
-				$expected_branch,
-				$repository_id,
-				$repository->credential_id,
-				$repository->private
-			);
+			$ref             = strtolower( $ref );
+			$branch_verifier = function () use ( $repository, $expected_branch, $repository_id, $ref ): void {
+				$head = $this->browser->branch_head(
+					$repository->locator,
+					$expected_branch,
+					$repository_id,
+					$repository->credential_id,
+					$repository->private
+				);
 
-			if ( ! hash_equals( $ref, $head ) ) {
-				throw new StaleDeployment( 'The GitHub deployment event is stale because the configured branch has moved.', 409 );
-			}
+				if ( ! hash_equals( $ref, $head ) ) {
+					throw new StaleDeployment( 'The GitHub deployment event is stale because the configured branch has moved.', 409 );
+				}
+			};
+			$branch_verifier();
 		} else {
 			$ref = $this->browser->immutable_ref(
 				$repository->locator,
@@ -352,21 +363,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			. '/zipball/'
 			. rawurlencode( $ref );
 
-		$head_verifier = $historical_verifier ?? $this->assert_operation;
-		if ( null === $selected && null !== $expected_branch ) {
-			$head_verifier = function () use ( $repository, $expected_branch, $ref ): void {
-				$head = $this->browser->current_branch_head(
-					$repository->locator,
-					$expected_branch,
-					$repository->credential_id,
-					$repository->private
-				);
-
-				if ( ! hash_equals( $ref, $head ) ) {
-					throw new StaleDeployment( 'The GitHub deployment event is stale because the configured branch has moved.', 409 );
-				}
-			};
-		}
+		$head_verifier = $historical_verifier ?? $branch_verifier ?? $this->assert_operation;
 
 		return new AuthenticatedPreparedArchive(
 			$url,
