@@ -4,7 +4,7 @@
 
 This repository is the first-party GitHub provider package for RAN Booster. It is a Composer **library**, not a WordPress plugin. Booster bundles an immutable released version as its first-party GitHub distribution; preserve the package boundary and established behavior rather than treating bundled status as permission for host-specific shortcuts or unrelated feature rewrites.
 
-The supported baseline follows the current Booster host: PHP 8.2+ and WordPress 7.0+. Keep `composer.json`, `.phpcs.xml`, PHPStan, CI and documentation aligned when that support contract changes.
+The supported baseline follows the current Booster host: PHP 8.3+ and WordPress 7.0+. Keep `composer.json`, `.phpcs.xml`, PHPStan, CI and documentation aligned when that support contract changes.
 
 ## Architecture boundary
 
@@ -34,7 +34,7 @@ The provider implementation has no maintained JavaScript, TypeScript, CSS or SCS
 
 PHP quality derives from `ran/coding-standards` through `RANWordPressLibrary`, with support range, namespace/prefix and extraction-specific exceptions kept local. PHPCS is the authoritative style check, PHPCBF is the formatter, and PHPStan is WordPress-aware because provider implementation code uses WordPress APIs. Do not introduce a second PHP formatter merely to mirror a plugin repository.
 
-The ordinary host-independent deterministic local gate requires PHP 8.2+ with Composer and Node 24.21.0:
+The ordinary host-independent deterministic local gate requires PHP 8.3+ with Composer and Node 24.21.0:
 
 ```sh
 composer install --no-interaction --prefer-dist --no-progress
@@ -64,7 +64,7 @@ development profile discovers the root and excludes only src (analyzed by produc
 dependencies and caches. The union covers every maintained PHP file, including tests
 and maintenance scripts. Certified Core is scanned for development types without
 executing the bounded runtime loader; bootstrap/symbol discovery alone is not analysis. This source-host proof does not claim installed-site or
-UI acceptance. Preserve the full PHP 8.2/8.5 matrix and all terminal gates.
+UI acceptance. Preserve the full PHP 8.3/8.5 matrix and all terminal gates.
 
 ## Review and merge discipline
 

@@ -32,8 +32,8 @@ foreach ( $required as $key => $expected ) {
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 $require = $composer['require'] ?? null;
-if ( ! is_array( $require ) || '^8.2' !== ( $require['php'] ?? null ) ) {
-	throw new RuntimeException( 'The package must retain the PHP 8.2 floor.' );
+if ( ! is_array( $require ) || '^8.3' !== ( $require['php'] ?? null ) ) {
+	throw new RuntimeException( 'The package must retain the PHP 8.3 floor.' );
 }
 if ( array_key_exists( 'ran/booster', $require ) ) {
 	throw new RuntimeException( 'The provider package must not depend on the whole Booster plugin in production.' );

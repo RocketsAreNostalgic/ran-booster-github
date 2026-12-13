@@ -31,7 +31,7 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 
 | Requirement | Contract |
 | --- | --- |
-| PHP | `^8.2` |
+| PHP | `^8.3` |
 | WordPress host | WordPress 7.0+ through a compatible Booster host |
 | Outer Provider API | Exactly `15`; not compatible with API 14 or earlier |
 | Webhook lifecycle capability | Stateless `RepositoryWebhookLifecycle` (`repository-webhook-management/4`) |
@@ -80,7 +80,7 @@ composer install --no-interaction --prefer-dist --no-progress
 composer check
 ```
 
-The local gate requires PHP 8.2+, Composer and Node 24.21.0. Node serves the
+The local gate requires PHP 8.3+, Composer and Node 24.21.0. Node serves the
 release-control tests, not a browser frontend. See [CONTRIBUTING.md](CONTRIBUTING.md)
 for the additional required host-backed checks and exact candidate checkout.
 Composer installation alone does not provide WordPress, Booster's interfaces,
