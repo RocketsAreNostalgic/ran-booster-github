@@ -10,7 +10,6 @@ use RAN\RepositoryProvider\GitReferenceSyntax;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
-use RAN\RepositoryProvider\ProviderWebhookProfileReader;
 use RAN\RepositoryProvider\PushEvent;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer as WebhookNormalizerContract;
@@ -19,7 +18,7 @@ use RAN\RepositoryProvider\WebhookRequest;
 
 /**
  * GitHub inbound webhook verifier, push/ping event normalizer, and site-wide
- * webhook readiness diagnostic for Booster Provider API 15.
+ * webhook readiness diagnostic for Booster Provider API 16.
  */
 final readonly class WebhookNormalizer implements WebhookNormalizerContract {
 	private const MAX_EVENT_BYTES    = 64;
@@ -28,7 +27,6 @@ final readonly class WebhookNormalizer implements WebhookNormalizerContract {
 	private WebhookPolicy $policy;
 
 	public function __construct(
-		private ProviderWebhookProfileReader $webhook_profiles,
 		private AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
 		private ?\Closure $assert_operation = null
 	) {
@@ -41,7 +39,7 @@ final readonly class WebhookNormalizer implements WebhookNormalizerContract {
 
 	public function diagnose_webhook_readiness(): ProviderDiagnosticResult {
 		try {
-			if ( ! $this->webhook_profiles->has_webhook_profile() ) {
+			if ( ! $this->delivery_evidence->has_webhook_profile() ) {
 				return new ProviderDiagnosticResult(
 					ProviderDiagnosticResult::NOT_CONFIGURED,
 					'gh.webhook.not_configured',

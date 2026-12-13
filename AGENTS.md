@@ -48,7 +48,7 @@ The implementation consumes Booster-owned provider contracts, so implementation 
 ```sh
 export RAN_BOOSTER_CORE_PATH=/path/to/ran-booster
 # Match the certified host pinned in .github/workflows/ci.yml.
-test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = e6b6124fa996ff690b3e95e39d63cecb9b5ce30a &&
+test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = 7a203ed0ae560de278d18cdf7e86d03f626a5ef6 &&
   composer check:host
 ```
 
@@ -56,8 +56,8 @@ test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = e6b6124fa996ff690b3e9
 
 CI pins and verifies the certified Booster revision before running those host-backed gates, separately verifies the host contract, validates mutable PR release classification, and exposes one terminal `quality` fan-in. Do not make the host-independent `composer check` gate depend implicitly on an unverified local Booster checkout.
 
-The certified host is Core `main` revision
-`e6b6124fa996ff690b3e95e39d63cecb9b5ce30a` (`beta.53` Strategy X certification), with Provider API 15 and `RepositoryWebhookLifecycle` v4.
+The certified host is Core revision
+`7a203ed0ae560de278d18cdf7e86d03f626a5ef6` (`beta.55` Strategy X certification), with Provider API 16 and `RepositoryWebhookLifecycle` v4.
 PHPStan blocks at level 8 over both default-inclusive production and development profiles.
 The original production profile keeps test declarations isolated; the complementary
 development profile discovers the root and excludes only src (analyzed by production),

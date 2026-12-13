@@ -78,8 +78,17 @@ final class NeutralReleaseUpdaterFixtures {
 	}
 
 	/** @return list<array<string, mixed>> */
-	public static function proof( string $type = 'plugin', string $locator = 'owner/example', string $tag = 'v1.2.3', string $version = '1.2.3', bool $immutable = true ): array {
-		$archive = self::archive( $type, $locator, $version );
+	public static function proof(
+		string $type = 'plugin',
+		string $locator = 'owner/example',
+		string $tag = 'v1.2.3',
+		string $version = '1.2.3',
+		bool $immutable = true,
+		?string $header_locator = null,
+		string $requires_php = '8.2',
+		string $requires_wp = '6.8'
+	): array {
+		$archive = self::archive( $type, $header_locator ?? $locator, $version, $requires_php, $requires_wp );
 		$release = self::release( $locator, $tag, $version, $archive, $immutable );
 
 		return array(
@@ -121,7 +130,7 @@ final class NeutralReleaseUpdaterFixtures {
 		return $response;
 	}
 
-	private static function archive( string $type, string $locator, string $version ): string {
+	private static function archive( string $type, string $locator, string $version, string $requires_php = '8.2', string $requires_wp = '6.8' ): string {
 		$path = tempnam( sys_get_temp_dir(), 'ran-booster-neutral-archive-' );
 		if ( false === $path ) {
 			throw new \RuntimeException( 'The neutral updater ZIP fixture could not be created.' );
@@ -131,7 +140,7 @@ final class NeutralReleaseUpdaterFixtures {
 			throw new \RuntimeException( 'The neutral updater ZIP fixture could not be opened.' );
 		}
 		$header = ( 'theme' === $type ? 'Theme Name' : 'Plugin Name' ) . ": Example\n"
-			. "Version: {$version}\nUpdate URI: https://github.com/{$locator}\nRequires PHP: 8.2\nRequires at least: 6.8\n";
+			. "Version: {$version}\nUpdate URI: https://github.com/{$locator}\nRequires PHP: {$requires_php}\nRequires at least: {$requires_wp}\n";
 		$zip->addFromString( 'example/' . ( 'theme' === $type ? 'style.css' : 'example.php' ), $header );
 		// Pin a fixed entry timestamp so separate inspect and acquire fixture builds always produce identical ZIP bytes and SHA-256 digests.
 		$zip->setMtimeIndex( 0, 1755856800 );

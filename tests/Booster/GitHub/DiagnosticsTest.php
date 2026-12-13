@@ -4,18 +4,27 @@ declare(strict_types=1);
 
 namespace RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub;
 
+require_once __DIR__ . '/Support/RepositoryResolverWordPressFunctions.php';
+
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\Diagnostics;
-use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\DiagnosticsBrowserFixture;
-use RAN\RepositoryProvider\CredentialValidationResult;
+use RAN\BoosterGitHubProvider\V1\RepositoryBrowser;
+use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
+use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderDiagnosticRequest;
 use RAN\RepositoryProvider\ProviderDiagnosticResult;
+use RAN\RepositoryProvider\ProviderFailure;
 use RuntimeException;
 
 final class DiagnosticsTest extends TestCase {
 
 	private const SECRET_CANARY = 'github_pat_diagnostic_canary_secret';
+
+	// phpcs:ignore RANOwnedMethods.NamingConventions.ValidMethodName.NotSnakeCase -- PHPUnit lifecycle override requires this exact name.
+	protected function setUp(): void {
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array() );
+	}
 
 	public function test_missing_selections_return_stable_not_configured_results_without_calling_git_hub(): void {
 		$browser = $this->browser();
@@ -41,16 +50,15 @@ final class DiagnosticsTest extends TestCase {
 			array_map( static fn( ProviderDiagnosticResult $result ): array => $result->to_array(), $results )
 		);
 		self::assertSame( 0, $request->get_remote_calls() );
-		self::assertSame( array(), $browser->credential_calls );
-		self::assertSame( array(), $browser->repository_calls );
+		self::assertSame( array(), \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 	}
 
 	/**
-	 * @return iterable<string, array{CredentialValidationResult, array{status: string, code: string, message: string, remediation: string}}>
+	 * @return iterable<string, array{array<string, mixed>, array{status: string, code: string, message: string, remediation: string}}>
 	 */
 	public static function credential_results(): iterable {
 		yield 'accepted' => array(
-			CredentialValidationResult::valid(),
+			self::http_response( 200, array( 'login' => 'octocat' ) ),
 			array(
 				'status'      => ProviderDiagnosticResult::PASSED,
 				'code'        => 'gh.credential.valid',
@@ -59,7 +67,7 @@ final class DiagnosticsTest extends TestCase {
 			),
 		);
 		yield 'rate limited' => array(
-			CredentialValidationResult::rate_limited(),
+			self::http_response( 429, array( 'message' => 'API rate limit exceeded' ) ),
 			array(
 				'status'      => ProviderDiagnosticResult::WARNING,
 				'code'        => 'gh.credential.rate_limited',
@@ -68,7 +76,7 @@ final class DiagnosticsTest extends TestCase {
 			),
 		);
 		yield 'temporarily unavailable' => array(
-			CredentialValidationResult::unavailable(),
+			self::http_response( 500, array( 'message' => 'Internal Server Error' ) ),
 			array(
 				'status'      => ProviderDiagnosticResult::WARNING,
 				'code'        => 'gh.credential.unavailable',
@@ -77,7 +85,7 @@ final class DiagnosticsTest extends TestCase {
 			),
 		);
 		yield 'invalid response' => array(
-			CredentialValidationResult::invalid_response(),
+			self::http_response( 200, array() ),
 			array(
 				'status'      => ProviderDiagnosticResult::WARNING,
 				'code'        => 'gh.credential.unavailable',
@@ -86,7 +94,7 @@ final class DiagnosticsTest extends TestCase {
 			),
 		);
 		yield 'rejected' => array(
-			CredentialValidationResult::invalid(),
+			self::http_response( 401, array( 'message' => 'Bad credentials' ) ),
 			array(
 				'status'      => ProviderDiagnosticResult::FAILED,
 				'code'        => 'gh.credential.invalid',
@@ -97,33 +105,36 @@ final class DiagnosticsTest extends TestCase {
 	}
 
 	/**
+	 * @param array<string, mixed>   $response
 	 * @param array<array-key,mixed> $expected
 	 */
 	#[DataProvider( 'credential_results' )]
 	public function test_credential_results_keep_stable_status_code_and_operator_copy(
-		CredentialValidationResult $credential_result,
+		array $response,
 		array $expected
 	): void {
-		$browser                    = $this->browser();
-		$browser->credential_result = $credential_result;
-		$request                    = new ProviderDiagnosticRequest(
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array( $response ) );
+		$request = new ProviderDiagnosticRequest(
 			'diagnostic-profile',
 			clock: static fn(): float => 100.0
 		);
 
-		$results = ( new Diagnostics( $browser ) )->diagnose( $request );
+		$results = ( new Diagnostics( $this->browser() ) )->diagnose( $request );
 
 		self::assertSame( $expected, $results[0]->to_array() );
-		self::assertSame( array( array( 'diagnostic-profile', 10.0 ) ), $browser->credential_calls );
+		$requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertCount( 1, $requests );
+		self::assertSame( 'https://api.github.com/user', $requests[0]['url'] );
+		self::assertSame( 10.0, $requests[0]['arguments']['timeout'] );
 		self::assertSame( 1, $request->get_remote_calls() );
 	}
 
 	/**
-	 * @return iterable<string, array{int|null, array{status: string, code: string, message: string, remediation: string}}>
+	 * @return iterable<string, array{int, array{status: string, code: string, message: string, remediation: string}}>
 	 */
 	public static function repository_results(): iterable {
 		yield 'reachable' => array(
-			null,
+			200,
 			array(
 				'status'      => ProviderDiagnosticResult::PASSED,
 				'code'        => 'gh.repository.reachable',
@@ -185,37 +196,47 @@ final class DiagnosticsTest extends TestCase {
 	 */
 	#[DataProvider( 'repository_results' )]
 	public function test_repository_runtime_results_keep_stable_mapping_without_logging_raw_failure(
-		?int $exception_code,
+		int $status,
 		array $expected
 	): void {
-		$browser = $this->browser();
-		if ( null !== $exception_code ) {
-			$browser->repository_exception = new RuntimeException( self::SECRET_CANARY, $exception_code );
-		}
+		$body = 200 === $status
+			? array(
+				'id'             => 987654321,
+				'full_name'      => 'RocketsAreNostalgic/ran-booster',
+				'name'           => 'ran-booster',
+				'private'        => false,
+				'default_branch' => 'main',
+			)
+			: array( 'message' => self::SECRET_CANARY );
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array( self::http_response( $status, $body ) ) );
+
 		$request = new ProviderDiagnosticRequest(
 			null,
 			'RocketsAreNostalgic/ran-booster',
 			clock: static fn(): float => 100.0
 		);
 
-		$results = ( new Diagnostics( $browser ) )->diagnose( $request );
+		$results = ( new Diagnostics( $this->browser() ) )->diagnose( $request );
 
 		self::assertSame( $expected, $results[1]->to_array() );
-		if ( in_array( $exception_code, array( 400, 500, 502 ), true ) ) {
-			self::assertSame( $browser->repository_exception, $results[1]->failure );
+		if ( in_array( $status, array( 400, 500, 502 ), true ) ) {
+			self::assertNotNull( $results[1]->failure );
 		}
-		self::assertSame(
-			array( array( 'RocketsAreNostalgic/ran-booster', null, 10.0, 65536 ) ),
-			$browser->repository_calls
-		);
+		$requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertCount( 1, $requests );
+		self::assertSame( 'https://api.github.com/repos/RocketsAreNostalgic/ran-booster', $requests[0]['url'] );
+		self::assertSame( 10.0, $requests[0]['arguments']['timeout'] );
+		self::assertSame( 65536, $requests[0]['arguments']['limit_response_size'] );
 		self::assertStringNotContainsString( self::SECRET_CANARY, implode( ' ', $results[1]->to_array() ) );
 	}
 
 	public function test_remote_call_budget_is_consumed_in_credential_then_repository_order(): void {
-		$browser = $this->browser();
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array( self::http_response( 200, array( 'login' => 'octocat' ) ) )
+		);
 		$request = new ProviderDiagnosticRequest( 'diagnostic-profile', 'owner/repository', 1 );
 
-		$results = ( new Diagnostics( $browser ) )->diagnose( $request );
+		$results = ( new Diagnostics( $this->browser() ) )->diagnose( $request );
 
 		self::assertSame( 'gh.credential.valid', $results[0]->code );
 		self::assertSame(
@@ -229,8 +250,9 @@ final class DiagnosticsTest extends TestCase {
 		);
 		self::assertSame( 1, $request->get_remote_calls() );
 		self::assertSame( 'remote_calls', $request->get_exhaustion_reason() );
-		self::assertCount( 1, $browser->credential_calls );
-		self::assertSame( array(), $browser->repository_calls );
+		$requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertCount( 1, $requests );
+		self::assertSame( 'https://api.github.com/user', $requests[0]['url'] );
 	}
 
 	public function test_expired_deadline_skips_both_checks_without_calling_git_hub(): void {
@@ -243,9 +265,8 @@ final class DiagnosticsTest extends TestCase {
 			}
 		);
 		$now     = 111.0;
-		$browser = $this->browser();
 
-		$results = ( new Diagnostics( $browser ) )->diagnose( $request );
+		$results = ( new Diagnostics( $this->browser() ) )->diagnose( $request );
 
 		self::assertSame( 'gh.credential.budget_exhausted', $results[0]->code );
 		self::assertSame( 'gh.repository.budget_exhausted', $results[1]->code );
@@ -253,63 +274,81 @@ final class DiagnosticsTest extends TestCase {
 		self::assertSame( ProviderDiagnosticResult::WARNING, $results[1]->status );
 		self::assertSame( 0, $request->get_remote_calls() );
 		self::assertSame( 'deadline', $request->get_exhaustion_reason() );
-		self::assertSame( array(), $browser->credential_calls );
-		self::assertSame( array(), $browser->repository_calls );
+		self::assertSame( array(), \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 	}
 
 	public function test_diagnostics_preserve_carried_provider_failure_retry_after_and_store_unavailable(): void {
-		$browser                       = $this->browser();
-		$browser->credential_result    = CredentialValidationResult::rate_limited(
-			new \RAN\RepositoryProvider\ProviderFailure( 'rate_limited_secondary', 403, retry_after: 120 )
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				self::http_response( 403, array( 'message' => 'secondary rate limit' ), array( 'retry-after' => '120' ) ),
+				self::http_response( 429, array( 'message' => 'primary rate limit' ), array( 'retry-after' => '90' ) ),
+			)
 		);
-		$browser->repository_exception = new \RAN\RepositoryProvider\ProviderRequestFailed(
-			new \RAN\RepositoryProvider\ProviderFailure( 'rate_limited', 429, retry_after: 90 )
-		);
-		$request                       = new ProviderDiagnosticRequest(
+		$request = new ProviderDiagnosticRequest(
 			'diagnostic-profile',
 			'RocketsAreNostalgic/ran-booster',
 			clock: static fn (): float => 100.0
 		);
 
-		$results = ( new Diagnostics( $browser ) )->diagnose( $request );
+		$results = ( new Diagnostics( $this->browser() ) )->diagnose( $request );
 
 		self::assertSame( 'gh.credential.rate_limited', $results[0]->code );
 		self::assertNotNull( $results[0]->failure );
-		$cred_failure = \RAN\RepositoryProvider\ProviderFailure::carried( $results[0]->failure );
+		$cred_failure = ProviderFailure::carried( $results[0]->failure );
 		self::assertNotNull( $cred_failure );
 		self::assertSame( 'rate_limited_secondary', $cred_failure->reason );
 		self::assertSame( 120, $cred_failure->retry_after );
 
 		self::assertSame( 'gh.repository.rate_limited', $results[1]->code );
-		self::assertSame( $browser->repository_exception, $results[1]->failure );
-		$repo_failure = \RAN\RepositoryProvider\ProviderFailure::carried( $results[1]->failure );
+		self::assertNotNull( $results[1]->failure );
+		$repo_failure = ProviderFailure::carried( $results[1]->failure );
 		self::assertNotNull( $repo_failure );
 		self::assertSame( 'rate_limited', $repo_failure->reason );
 		self::assertSame( 90, $repo_failure->retry_after );
 
 		// credential_store_unavailable is preserved in both credential and repository diagnostics.
-		$store_browser                       = $this->browser();
-		$store_browser->credential_result    = CredentialValidationResult::unavailable(
-			new \RAN\RepositoryProvider\ProviderFailure( 'credential_store_unavailable' )
-		);
-		$store_browser->repository_exception = new \RAN\RepositoryProvider\ProviderRequestFailed(
-			new \RAN\RepositoryProvider\ProviderFailure( 'credential_store_unavailable' )
-		);
-		$store_results                       = ( new Diagnostics( $store_browser ) )->diagnose(
+		$broken_store  = new class() implements ProviderCredentialStore {
+			public function credential_profiles(): array {
+				return array();
+			}
+
+			public function credential_material( ?string $id = null ): ?array {
+				unset( $id );
+				throw new RuntimeException( 'sidecar-locked-canary' );
+			}
+		};
+		$store_results = ( new Diagnostics( new RepositoryBrowser( $broken_store ) ) )->diagnose(
 			new ProviderDiagnosticRequest( 'diagnostic-profile', 'RocketsAreNostalgic/ran-booster', clock: static fn (): float => 100.0 )
 		);
 
 		self::assertSame( ProviderDiagnosticResult::WARNING, $store_results[0]->status );
 		self::assertSame( 'gh.credential.store_unavailable', $store_results[0]->code );
 		self::assertNotNull( $store_results[0]->failure );
-		self::assertSame( 'credential_store_unavailable', \RAN\RepositoryProvider\ProviderFailure::carried( $store_results[0]->failure )?->reason );
+		self::assertSame( 'credential_store_unavailable', ProviderFailure::carried( $store_results[0]->failure )?->reason );
 
 		self::assertSame( ProviderDiagnosticResult::WARNING, $store_results[1]->status );
 		self::assertSame( 'gh.repository.credential_unavailable', $store_results[1]->code );
-		self::assertSame( $store_browser->repository_exception, $store_results[1]->failure );
+		self::assertNotNull( $store_results[1]->failure );
+		self::assertSame( 'credential_store_unavailable', ProviderFailure::carried( $store_results[1]->failure )?->reason );
 	}
 
-	private function browser(): DiagnosticsBrowserFixture {
-		return new DiagnosticsBrowserFixture();
+	private function browser(): RepositoryBrowser {
+		return new RepositoryBrowser(
+			new RepositoryResolverSecretsStub( array( 'diagnostic-profile' => self::SECRET_CANARY ) )
+		);
+	}
+
+	/**
+	 * @param array<string, mixed>  $body
+	 * @param array<string, string> $headers
+	 * @return array<string, mixed>
+	 */
+	private static function http_response( int $status, array $body, array $headers = array() ): array {
+		return array(
+			'response' => array( 'code' => $status ),
+			'headers'  => $headers,
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Controlled synthetic HTTP response fixture.
+			'body'     => json_encode( $body, JSON_THROW_ON_ERROR ),
+		);
 	}
 }

@@ -111,9 +111,6 @@ final class GitHubProviderWebhookManagementTest extends TestCase {
 				unset( $id );
 				throw new RuntimeException( 'store-secret-canary' );
 			}
-			public function has_webhook_profile(): bool {
-				return false;
-			}
 		};
 		$provider = GitHubProvider::create(
 			$store,

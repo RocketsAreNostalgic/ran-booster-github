@@ -6,6 +6,7 @@ namespace RAN\BoosterGitHubProvider\V1;
 
 use Closure;
 use InvalidArgumentException;
+use RAN\Extension\ExtensionMetadata;
 use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
 use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\Admin\ProviderAdminMetadata;
@@ -17,7 +18,6 @@ use RAN\RepositoryProvider\AuthenticatedPreparedArchive;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\CredentialValidationResult;
 use RAN\RepositoryProvider\CredentialValidator;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\PreparedArchive;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
@@ -35,29 +35,22 @@ use RAN\RepositoryProvider\RepositoryBranchListRequest;
 use RAN\RepositoryProvider\RepositoryBranchListResult;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
+use RAN\RepositoryProvider\RepositoryBrowser as RepositoryBrowserContract;
 use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryPathInspector;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
 use RAN\RepositoryProvider\RepositoryReleaseArtifact;
 use RAN\RepositoryProvider\RepositoryReleaseCandidate;
 use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
 use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseInspectionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
 use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
 use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
-use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\StaleDeployment;
 use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookNormalizer as WebhookNormalizerContract;
@@ -65,11 +58,13 @@ use RAN\RepositoryProvider\WebhookRequest;
 use RuntimeException;
 
 /**
- * First-party GitHub repository provider implementing Booster Provider API 15
+ * First-party GitHub repository provider implementing Booster Provider API 16
  * resolution, browsing, archive preparation, webhook normalization/management,
  * and prospective/native release capabilities.
  */
-final class GitHubProvider implements RepositoryProvider, RepositoryPathInspector, CredentialValidator, CredentialedPublicRepositoryBrowser, RepositoryBranchLister, WebhookNormalizerContract, ProviderCredentialPolicySupplier, RepositoryWebhookSettingsLink, RepositoryWebhookLifecycle, RepositoryReleaseMetadata, RepositoryReleaseCandidateListing, RepositoryReleaseInspector, RepositoryReleaseAcquirer, RepositoryReleaseOneShotAcquirer, RepositoryReleaseNativeTargets {
+final class GitHubProvider implements RepositoryProvider, RepositoryPathInspector, CredentialValidator, RepositoryBrowserContract, RepositoryBranchLister, WebhookNormalizerContract, ProviderCredentialPolicySupplier, RepositoryWebhookLifecycle, RepositoryReleaseSupport {
+	/** MIT Octicons `mark-github` 16x16 SVG path. */
+	private const GITHUB_ICON_PATH = 'M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z';
 	private ProviderMetadata $metadata;
 	private ProviderCredentialStore $credentials;
 	private RepositoryBrowser $browser;
@@ -125,7 +120,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		$provider = new self(
 			$credentials,
 			new RepositoryBrowser( $credentials, $assert_operation ),
-			new WebhookNormalizer( $credentials, $delivery_evidence, $assert_operation ),
+			new WebhookNormalizer( $delivery_evidence, $assert_operation ),
 			new RepositoryWebhookClient( $assert_operation ),
 			$registrar,
 			$maximum_artifact_bytes,
@@ -226,7 +221,8 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 					'Repository Settings → Webhooks → Add webhook',
 					'Just the push event',
 					'https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks#creating-a-repository-webhook',
-					'https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries'
+					'https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/viewing-webhook-deliveries',
+					releases_documentation_url: 'https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository'
 				),
 				new ProviderNavigationPlacement(
 					ProviderNavigationPlacement::GIT_HOST,
@@ -234,7 +230,17 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				),
 				'owner/repository'
 			),
-			archive_api_version: 2
+			archive_api_version: 2,
+			extension: new ExtensionMetadata(
+				version: self::installed_version(),
+				homepage_url: 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider',
+				support_url: 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues',
+				short_label: 'GitHub',
+				icon_paths: array( self::GITHUB_ICON_PATH ),
+				icon_view_box: '0 0 16 16',
+				primary_color: '#24292f',
+				secondary_color: '#57606a'
+			)
 		);
 	}
 
@@ -388,10 +394,6 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		return $this->webhooks->normalize_webhook( $request );
 	}
 
-	public function repository_webhook_settings_url( string $locator ): string {
-		return 'https://github.com/' . $this->encode_repository_name( $locator ) . '/settings/hooks';
-	}
-
 	public function expected_update_uri( RepositoryReference $repository ): string {
 		if ( ! $this->is_valid_repository_locator( $repository->locator ) ) {
 			return '';
@@ -419,7 +421,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		return isset( $this->native_targets[ $key ] ) && $this->native_targets[ $key ]->status()->active;
 	}
 
-	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- Core RepositoryReleaseNativeTargetFactory requires the package-root argument; GitHub targets use the installed identifier.
+	// phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundInImplementedInterfaceBeforeLastUsed -- Core RepositoryReleaseSupport requires the package-root argument; GitHub targets use the installed identifier.
 	public function create_native_target(
 		string $package_type,
 		RepositoryReference $repository,
@@ -463,9 +465,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 * filesystem checks, and local credential-store/material failures without collapsing
 	 * them into untyped HTTP 503.
 	 *
-	 * @throws InvalidArgumentException           When repository identity configuration is missing or candidate asset names are malformed.
-	 * @throws RepositoryReleaseReadUnavailable   When the filesystem is unsupported, local credentials fail, or the read is rate-limited/unavailable.
-	 * @throws RuntimeException                   When the operation guard aborts, the registrar/source is incompatible, or the response is invalid.
+	 * @throws InvalidArgumentException When repository identity configuration is missing or candidate asset names are malformed.
+	 * @throws ProviderRequestFailed    When the filesystem is unsupported, local credentials fail, or the read is rate-limited/unavailable.
+	 * @throws RuntimeException         When the operation guard aborts, the registrar/source is incompatible, or the response is invalid.
 	 */
 	public function list_release_candidates(
 		string $package_type,
@@ -474,7 +476,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	): RepositoryReleaseCandidateList {
 		$this->assert_operation?->__invoke();
 		if ( ! $this->ensure_direct_filesystem() ) {
-			$this->filesystem_unsupported( 'listing' );
+			$this->filesystem_unsupported();
 		}
 		$credential_failure = null;
 		$source             = $this->release_source( $package_type, $repository, $channel, false, $credential_failure );
@@ -552,13 +554,14 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	/**
 	 * Inspect one exact GitHub release without retaining the temporary archive.
 	 *
-	 * Carries bounded rejection reasons (including `ProviderFailure` for missing or
-	 * ambiguous package assets), clamped rate-limit delays, and local credential failures.
+	 * Passes every independent package rejection through in check order via
+	 * `RepositoryReleaseRejected`, while preserving clamped rate-limit delays and
+	 * local credential failures on `ProviderRequestFailed`.
 	 *
-	 * @throws InvalidArgumentException            When repository identity configuration is missing.
-	 * @throws RepositoryReleaseInspectionRejected When the release is invalid, deleted, changed, or incompatible.
-	 * @throws RepositoryReleaseReadUnavailable    When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
-	 * @throws RuntimeException                    When the operation guard aborts, the registrar/source is incompatible, or inspection evidence is invalid.
+	 * @throws InvalidArgumentException  When repository identity configuration is missing.
+	 * @throws RepositoryReleaseRejected When the release is invalid, deleted, changed, or incompatible.
+	 * @throws ProviderRequestFailed     When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
+	 * @throws RuntimeException          When the operation guard aborts, the registrar/source is incompatible, or inspection evidence is invalid.
 	 */
 	public function inspect_release(
 		string $package_type,
@@ -569,11 +572,11 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	): RepositoryReleaseInspection {
 		if ( ! $this->bounded_opaque_value( $provider_release_id, 191 )
 			|| ! $this->bounded_opaque_value( $tag, 100 ) ) {
-			throw RepositoryReleaseInspectionRejected::invalid_release();
+			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
 		$this->assert_operation?->__invoke();
 		if ( ! $this->ensure_direct_filesystem() ) {
-			$this->filesystem_unsupported( 'inspection' );
+			$this->filesystem_unsupported();
 		}
 
 		$credential_failure = null;
@@ -586,7 +589,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			'GitHub release inspection is unavailable.'
 		);
 		$this->assert_operation?->__invoke();
-		if ( $this->failure( $this->without_rejection( $result )[0], 'inspect', 'invalid_configuration' ) ) {
+		if ( $this->failure( $this->without_rejections( $result )[0], 'inspect', 'invalid_configuration' ) ) {
 			// An older updater runtime rejects the opt-in; inspect again without it.
 			$credential_failure = null;
 			$source             = $this->release_source( $package_type, $repository, $channel, false, $credential_failure );
@@ -599,41 +602,29 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			);
 			$this->assert_operation?->__invoke();
 		}
-		[ $result, $rejection ] = $this->without_rejection( $result );
+		[ $result, $rejections ] = $this->without_rejections( $result );
 		if ( null !== $credential_failure && $this->failure( $result, 'inspect', 'credential_unavailable' ) ) {
 			$this->release_credential_unavailable( $credential_failure );
 		}
-		if ( $this->failure( $result, 'inspect', 'rate_limited' ) ) {
-			throw new RepositoryReleaseReadUnavailable(
-				'GitHub release inspection is rate limited.',
-				502,
-				null,
-				new ProviderFailure( 'rate_limited', retry_after: $this->clamped_retry_after( $result ), source_code: 'release_updater.rate_limited' )
-			);
-		}
 		if ( $this->read_unavailable( $result, 'inspect' ) ) {
-			throw new RepositoryReleaseReadUnavailable( 'GitHub release inspection access is unavailable.', 502 );
+			$this->throw_read_unavailable( $result );
 		}
 		if ( ! $this->success( $result, 'release_inspected', 'complete' ) || ! is_array( $result['value'] ) ) {
 			if ( $this->failure( $result, 'inspect', 'filesystem_unsupported' ) ) {
-				$this->filesystem_unsupported( 'inspection' );
+				$this->filesystem_unsupported();
 			}
 			if ( $this->failure( $result, 'inspect', 'repository_identity_changed' ) ) {
-				$this->repository_identity_changed( 'inspection' );
+				$this->repository_identity_changed();
 			}
 			if ( $this->failure( $result, 'inspect', 'invalid_release' ) ) {
-				throw RepositoryReleaseInspectionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 			if ( $this->failure( $result, 'inspect', 'package_incompatible' ) ) {
-				$detail = $this->rejection_detail( $rejection );
-				throw RepositoryReleaseInspectionRejected::incompatible(
-					$detail,
-					$this->incompatible_release_failure( $detail )
-				);
+				throw $this->incompatible_release_rejection( $rejections );
 			}
 			if ( $this->failure( $result, 'inspect', 'release_unavailable' ) || $this->failure( $result, 'inspect', 'release_changed' ) ) {
 				// A deleted or changed release is no longer the selected release, as at acquisition.
-				throw RepositoryReleaseInspectionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 			throw new RuntimeException( 'GitHub could not inspect the selected release.', 502 );
 		}
@@ -669,10 +660,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				$provenance_verified
 			);
 			if ( ! hash_equals( (string) $repository->provider_repository_id, $actual_repository_id ) ) {
-				$this->repository_identity_changed( 'inspection' );
+				$this->repository_identity_changed();
 			}
 			return $inspection;
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
+		} catch ( ProviderRequestFailed $failure ) {
 			throw $failure;
 		} catch ( \Throwable ) {
 			throw new RuntimeException( 'GitHub returned invalid release inspection evidence.', 502 );
@@ -685,10 +676,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 * Shares the same rejection, rate-limit, cleanup, and local credential contract as
 	 * `acquire_release_one_shot()`.
 	 *
-	 * @throws InvalidArgumentException             When repository identity configuration is missing.
-	 * @throws RepositoryReleaseAcquisitionRejected When the release is invalid, changed, incompatible, or temporary artifact cleanup fails.
-	 * @throws RepositoryReleaseReadUnavailable     When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
-	 * @throws RuntimeException                     When the operation guard aborts, the registrar/source is incompatible, or acquisition evidence is invalid.
+	 * @throws InvalidArgumentException  When repository identity configuration is missing.
+	 * @throws RepositoryReleaseRejected When the release is invalid, changed, incompatible, or temporary artifact cleanup fails.
+	 * @throws ProviderRequestFailed     When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
+	 * @throws RuntimeException          When the operation guard aborts, the registrar/source is incompatible, or acquisition evidence is invalid.
 	 */
 	public function acquire_release(
 		string $package_type,
@@ -701,7 +692,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		if ( ! $this->bounded_opaque_value( $provider_release_id, 191 )
 			|| ! $this->bounded_opaque_value( $tag, 100 )
 			|| 1 !== preg_match( '/\Av2:[a-f0-9]{64}\z/D', $expected_fingerprint ) ) {
-			throw RepositoryReleaseAcquisitionRejected::invalid_release();
+			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
 
 		return $this->acquire_release_envelope(
@@ -717,10 +708,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	/**
 	 * Inspect and acquire one GitHub release in a single download pass.
 	 *
-	 * @throws InvalidArgumentException             When repository identity configuration is missing.
-	 * @throws RepositoryReleaseAcquisitionRejected When the release is invalid, changed, incompatible, or temporary artifact cleanup fails.
-	 * @throws RepositoryReleaseReadUnavailable     When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
-	 * @throws RuntimeException                     When the operation guard aborts, the registrar/source is incompatible, or acquisition evidence is invalid.
+	 * @throws InvalidArgumentException  When repository identity configuration is missing.
+	 * @throws RepositoryReleaseRejected When the release is invalid, changed, incompatible, or temporary artifact cleanup fails.
+	 * @throws ProviderRequestFailed     When the filesystem is unsupported, repository identity changed, local credentials fail, or the read is rate-limited/unavailable.
+	 * @throws RuntimeException          When the operation guard aborts, the registrar/source is incompatible, or acquisition evidence is invalid.
 	 */
 	public function acquire_release_one_shot(
 		string $package_type,
@@ -731,7 +722,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	): RepositoryReleaseOneShotAcquisition {
 		if ( ! $this->bounded_opaque_value( $provider_release_id, 191 )
 			|| ! $this->bounded_opaque_value( $tag, 100 ) ) {
-			throw RepositoryReleaseAcquisitionRejected::invalid_release();
+			throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 		}
 
 		return $this->acquire_release_envelope(
@@ -758,7 +749,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	): RepositoryReleaseOneShotAcquisition {
 		$this->assert_operation?->__invoke();
 		if ( ! $this->ensure_direct_filesystem() ) {
-			$this->filesystem_unsupported( 'acquisition' );
+			$this->filesystem_unsupported();
 		}
 
 		$credential_failure = null;
@@ -771,7 +762,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			'GitHub release acquisition is unavailable.'
 		);
 		$this->assert_operation_for_acquisition( $result );
-		if ( $this->failure( $this->without_rejection( $result )[0], 'acquire', 'invalid_configuration' ) ) {
+		if ( $this->failure( $this->without_rejections( $result )[0], 'acquire', 'invalid_configuration' ) ) {
 			// An older updater runtime rejects the opt-in; acquire again without it.
 			$credential_failure = null;
 			$source             = $this->release_source( $package_type, $repository, $channel, false, $credential_failure );
@@ -784,23 +775,15 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			);
 			$this->assert_operation_for_acquisition( $result );
 		}
-		[ $result, $rejection ] = $this->without_rejection( $result );
+		[ $result, $rejections ] = $this->without_rejections( $result );
 		if ( is_array( $result ) && 'failed' === ( $result['cleanup_status'] ?? null ) ) {
-			throw RepositoryReleaseAcquisitionRejected::cleanup_failed();
+			throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 		}
 		if ( null !== $credential_failure && $this->failure( $result, 'acquire', 'credential_unavailable' ) ) {
 			$this->release_credential_unavailable( $credential_failure );
 		}
-		if ( $this->failure( $result, 'acquire', 'rate_limited' ) ) {
-			throw new RepositoryReleaseReadUnavailable(
-				'GitHub release acquisition is rate limited.',
-				502,
-				null,
-				new ProviderFailure( 'rate_limited', retry_after: $this->clamped_retry_after( $result ), source_code: 'release_updater.rate_limited' )
-			);
-		}
 		if ( $this->read_unavailable( $result, 'acquire' ) ) {
-			throw new RepositoryReleaseReadUnavailable( 'GitHub release acquisition access is unavailable.', 502 );
+			$this->throw_read_unavailable( $result );
 		}
 		if ( ! $this->success( $result, 'release_acquired', 'retained' )
 			|| ! is_array( $result['value'] ?? null )
@@ -809,30 +792,26 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			|| ! is_array( $result['value']['inspection'] ?? null )
 			|| ! is_object( $result['value']['artifact'] ?? null ) ) {
 			if ( ! $this->discard_rejected_artifact( $result ) ) {
-				throw RepositoryReleaseAcquisitionRejected::cleanup_failed();
+				throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 			}
 			if ( $this->failure( $result, 'acquire', 'filesystem_unsupported' ) ) {
-				$this->filesystem_unsupported( 'acquisition' );
+				$this->filesystem_unsupported();
 			}
 			if ( $this->failure( $result, 'acquire', 'repository_identity_changed' ) ) {
-				$this->repository_identity_changed( 'acquisition' );
+				$this->repository_identity_changed();
 			}
 			if ( $this->failure( $result, 'acquire', 'package_incompatible' ) ) {
-				if ( 'tag_mismatch' === $this->rejection_reason( $rejection ) ) {
-					throw RepositoryReleaseAcquisitionRejected::changed();
+				if ( in_array( 'tag_mismatch', $this->parse_rejections( $rejections ), true ) ) {
+					throw RepositoryReleaseRejected::for_reason( 'release_changed' );
 				}
-				$detail = $this->rejection_detail( $rejection );
-				throw RepositoryReleaseAcquisitionRejected::incompatible(
-					$detail,
-					$this->incompatible_release_failure( $detail )
-				);
+				throw $this->incompatible_release_rejection( $rejections );
 			}
 			if ( $this->failure( $result, 'acquire', 'release_changed' ) ) {
-				throw RepositoryReleaseAcquisitionRejected::changed();
+				throw RepositoryReleaseRejected::for_reason( 'release_changed' );
 			}
 			if ( $this->failure( $result, 'acquire', 'invalid_release' )
 				|| $this->failure( $result, 'acquire', 'release_unavailable' ) ) {
-				throw RepositoryReleaseAcquisitionRejected::invalid_release();
+				throw RepositoryReleaseRejected::for_reason( 'release_invalid' );
 			}
 			throw new RuntimeException( 'GitHub could not acquire the selected release.', 502 );
 		}
@@ -912,7 +891,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				$provenance_verified
 			);
 			if ( ! hash_equals( (string) $repository->provider_repository_id, $actual_repository_id ) ) {
-				$this->repository_identity_changed( 'acquisition' );
+				$this->repository_identity_changed();
 			}
 
 			return new RepositoryReleaseOneShotAcquisition(
@@ -936,9 +915,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				$cleanup_failed = true;
 			}
 			if ( $cleanup_failed ) {
-				throw RepositoryReleaseAcquisitionRejected::cleanup_failed();
+				throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 			}
-			if ( $failure instanceof RepositoryReleaseReadUnavailable ) {
+			if ( $failure instanceof ProviderRequestFailed ) {
 				throw $failure;
 			}
 			throw new RuntimeException( 'GitHub returned invalid release acquisition evidence.', 502 );
@@ -1258,8 +1237,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			return $call();
 		} catch ( \Throwable $exception ) {
 			$this->assert_operation?->__invoke();
-			if ( $exception instanceof RepositoryReleaseReadUnavailable
-				|| $exception instanceof ProviderRequestFailed
+			if ( $exception instanceof ProviderRequestFailed
 				|| $exception instanceof InvalidArgumentException ) {
 				throw $exception;
 			}
@@ -1275,7 +1253,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			( $this->assert_operation )();
 		} catch ( \Throwable $abort ) {
 			if ( ! $this->discard_rejected_artifact( $result ) ) {
-				throw RepositoryReleaseAcquisitionRejected::cleanup_failed();
+				throw RepositoryReleaseRejected::for_reason( 'cleanup_failed' );
 			}
 			throw $abort;
 		}
@@ -1286,25 +1264,24 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 * Core does not map it to generic `http_5xx`.
 	 */
 	private function release_credential_unavailable( string $reason ): never {
-		$message = match ( $reason ) {
-			'credential_store_unavailable' => 'The selected GitHub credential store is unavailable.',
-			'credential_format_invalid'    => 'The selected GitHub credential is invalid.',
-			default                        => 'The selected GitHub credential is unavailable.',
-		};
-		$code = 'credential_store_unavailable' === $reason ? 503 : 401;
-
-		throw new RepositoryReleaseReadUnavailable(
-			$message,
-			$code,
-			null,
-			new ProviderFailure( $reason )
-		);
+		throw new ProviderRequestFailed( new ProviderFailure( $reason ) );
 	}
 
-	private function incompatible_release_failure( ?string $detail ): ?ProviderFailure {
-		return in_array( $detail, array( 'package_asset_missing', 'package_asset_ambiguous' ), true )
-			? new ProviderFailure( $detail )
-			: null;
+	/**
+	 * Surface a release read access or rate-limit failure via `ProviderRequestFailed`.
+	 */
+	private function throw_read_unavailable( mixed $result ): never {
+		$code = is_array( $result ) && is_string( $result['code'] ?? null ) ? $result['code'] : '';
+		if ( 'rate_limited' === $code && is_array( $result ) ) {
+			throw new ProviderRequestFailed(
+				new ProviderFailure( 'rate_limited', retry_after: $this->clamped_retry_after( $result ), source_code: 'release_updater.rate_limited' )
+			);
+		}
+		if ( 'credential_unavailable' === $code ) {
+			throw new ProviderRequestFailed( new ProviderFailure( 'credential_missing' ) );
+		}
+
+		throw new ProviderRequestFailed( new ProviderFailure( 'repository_not_found_or_no_access' ) );
 	}
 
 	/** @param array<array-key, mixed> $result */
@@ -1315,48 +1292,75 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	}
 
 	/**
-	 * Splits the opt-in sixth `rejection` key from a six-key inspect envelope.
+	 * Splits the opt-in sixth `rejections` key from a six-key protocol-12 envelope.
 	 *
 	 * A malformed six-key shape is returned unchanged so the strict decoders reject it.
 	 *
 	 * @return array{0:mixed,1:mixed}
 	 */
-	private function without_rejection( mixed $result ): array {
-		if ( ! is_array( $result ) || 6 !== count( $result ) || ! array_key_exists( 'rejection', $result ) ) {
+	private function without_rejections( mixed $result ): array {
+		if ( ! is_array( $result ) || 6 !== count( $result ) || ! array_key_exists( 'rejections', $result ) ) {
 			return array( $result, null );
 		}
-		$rejection = $result['rejection'];
-		unset( $result['rejection'] );
-		if ( null !== $rejection && ( false !== ( $result['ok'] ?? null ) || 'package_incompatible' !== ( $result['code'] ?? null ) ) ) {
-			$result['rejection'] = $rejection;
+		$rejections = $result['rejections'];
+		unset( $result['rejections'] );
+		if ( null !== $rejections && ( false !== ( $result['ok'] ?? null ) || 'package_incompatible' !== ( $result['code'] ?? null ) ) ) {
+			$result['rejections'] = $rejections;
 			return array( $result, null );
 		}
 
-		return array( $result, $rejection );
-	}
-
-	private function rejection_reason( mixed $rejection ): ?string {
-		if ( ! is_array( $rejection ) || 2 !== count( $rejection ) || ! is_string( $rejection['reason'] ?? null )
-			|| 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $rejection['reason'] )
-			|| ! array_key_exists( 'detail', $rejection )
-			|| ( null !== $rejection['detail'] && ( ! is_string( $rejection['detail'] ) || 1 !== preg_match( '/\A[\x20-\x7E]{1,120}\z/D', $rejection['detail'] ) ) ) ) {
-			return null;
-		}
-
-		return $rejection['reason'];
+		return array( $result, $rejections );
 	}
 
 	/**
-	 * Maps a bounded updater rejection reason to an existing Core reason code.
+	 * Validate a protocol-12 rejection list and return its raw updater reason codes in check order.
+	 *
+	 * Free-text updater detail strings are validated for shape and deliberately not carried.
+	 *
+	 * @return list<string>
+	 */
+	private function parse_rejections( mixed $rejections ): array {
+		if ( ! is_array( $rejections ) || array() === $rejections || ! array_is_list( $rejections ) ) {
+			return array();
+		}
+
+		$reasons = array();
+		foreach ( $rejections as $entry ) {
+			if ( ! is_array( $entry ) || 2 !== count( $entry ) || ! is_string( $entry['reason'] ?? null )
+				|| 1 !== preg_match( '/\A[a-z][a-z0-9_]{0,63}\z/D', $entry['reason'] )
+				|| ! array_key_exists( 'detail', $entry )
+				|| ( null !== $entry['detail'] && ( ! is_string( $entry['detail'] ) || 1 !== preg_match( '/\A[\x20-\x7E]{1,120}\z/D', $entry['detail'] ) ) ) ) {
+				continue;
+			}
+			$reasons[] = $entry['reason'];
+		}
+
+		return $reasons;
+	}
+
+	/**
+	 * Map every validated updater rejection entry in check order into `RepositoryReleaseRejected`.
+	 */
+	private function incompatible_release_rejection( mixed $rejections ): RepositoryReleaseRejected {
+		$failures = array();
+		foreach ( $this->parse_rejections( $rejections ) as $raw_reason ) {
+			$mapped = $this->map_rejection_reason( $raw_reason );
+			if ( null !== $mapped ) {
+				$failures[] = new ProviderFailure( $mapped );
+			}
+		}
+
+		return array() === $failures
+			? RepositoryReleaseRejected::for_reason( 'release_incompatible' )
+			: RepositoryReleaseRejected::from_failures( $failures );
+	}
+
+	/**
+	 * Maps a bounded updater rejection reason to a closed Core `ProviderFailure::RELEASE_REASONS` code.
 	 *
 	 * The updater's free-text detail is deliberately not carried.
 	 */
-	private function rejection_detail( mixed $rejection ): ?string {
-		$reason = $this->rejection_reason( $rejection );
-		if ( null === $reason ) {
-			return null;
-		}
-
+	private function map_rejection_reason( string $reason ): ?string {
 		return match ( $reason ) {
 			'tag_not_version' => 'release_version_invalid',
 			'no_package_zip' => 'package_asset_missing',
@@ -1377,7 +1381,8 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			'header_update_uri_missing' => 'package_update_uri_missing',
 			'header_update_uri_mismatch' => 'package_update_uri_invalid',
 			'header_version_mismatch' => 'release_version_mismatch',
-			'header_requires_php_unmet', 'header_requires_wp_unmet' => 'package_compatibility_invalid',
+			'header_requires_php_unmet' => 'archive_php_requirement_incompatible',
+			'header_requires_wp_unmet' => 'archive_wordpress_requirement_incompatible',
 			default => null,
 		};
 	}
@@ -1392,30 +1397,16 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	/**
 	 * A site without a direct filesystem fails every release read the same way until it changes,
 	 * so it is reported as a fixed site condition rather than a transient 503.
-	 *
-	 * @param 'listing'|'inspection'|'acquisition' $operation
 	 */
-	private function filesystem_unsupported( string $operation ): never {
-		throw new RepositoryReleaseReadUnavailable(
-			'GitHub release ' . $operation . ' requires a direct filesystem.',
-			501,
-			null,
-			new ProviderFailure( 'site_filesystem_unsupported' )
-		);
+	private function filesystem_unsupported(): never {
+		throw new ProviderRequestFailed( new ProviderFailure( 'site_filesystem_unsupported' ) );
 	}
 
 	/**
 	 * Report a live repository identity mismatch without collapsing it into malformed evidence.
-	 *
-	 * @param 'inspection'|'acquisition' $operation
 	 */
-	private function repository_identity_changed( string $operation ): never {
-		throw new RepositoryReleaseReadUnavailable(
-			'The GitHub repository identity changed during release ' . $operation . '.',
-			409,
-			null,
-			new ProviderFailure( 'repository_identity_changed' )
-		);
+	private function repository_identity_changed(): never {
+		throw new ProviderRequestFailed( new ProviderFailure( 'repository_identity_changed' ) );
 	}
 
 	private function ensure_direct_filesystem(): bool {
@@ -1490,18 +1481,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			return;
 		}
 		if ( 'filesystem_unsupported' === $code ) {
-			$this->filesystem_unsupported( 'listing' );
+			$this->filesystem_unsupported();
 		}
 		if ( $this->read_unavailable( $result, 'list' ) ) {
-			if ( 'rate_limited' === $code ) {
-				throw new RepositoryReleaseReadUnavailable(
-					$message,
-					502,
-					null,
-					new ProviderFailure( 'rate_limited', retry_after: $this->clamped_retry_after( $result ), source_code: 'release_updater.' . $code )
-				);
-			}
-			throw new RepositoryReleaseReadUnavailable( $message, 502 );
+			$this->throw_read_unavailable( $result );
 		}
 		throw new RuntimeException( $message, 502 );
 	}
@@ -1537,5 +1520,30 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		return '' !== $value
 			&& strlen( $value ) <= $maximum_bytes
 			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $value );
+	}
+
+	/**
+	 * Resolve the honest installed Composer version of this package for ExtensionMetadata,
+	 * returning null when unavailable or non-semver/dev.
+	 */
+	private static function installed_version(): ?string {
+		if ( ! class_exists( \Composer\InstalledVersions::class ) || ! \Composer\InstalledVersions::isInstalled( 'ran/booster-github-provider' ) ) {
+			return null;
+		}
+
+		try {
+			$version = \Composer\InstalledVersions::getPrettyVersion( 'ran/booster-github-provider' );
+		} catch ( \Throwable ) {
+			return null;
+		}
+
+		if ( ! is_string( $version )
+			|| strlen( $version ) > 80
+			|| str_ends_with( strtolower( $version ), '-dev' )
+			|| 1 !== preg_match( '/\Av?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z/D', $version ) ) {
+			return null;
+		}
+
+		return $version;
 	}
 }

@@ -15,11 +15,10 @@ use RAN\Deployment\ReleaseArtifactCustodian;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\ProviderFailure;
+use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseAcquisitionRejected;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseReadUnavailable;
+use RAN\RepositoryProvider\RepositoryReleaseRejected;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RuntimeException;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\NeutralReleaseUpdaterFixtures;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
@@ -94,8 +93,8 @@ final class ReleaseAcquisitionTest extends TestCase {
 		try {
 			$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.4', $fingerprint, 'stable' );
 			self::fail( 'Changed prospective evidence must reject acquisition.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $exception ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, $exception->reason );
+		} catch ( RepositoryReleaseRejected $exception ) {
+			self::assertSame( 'release_changed', $exception->primary_reason() );
 		}
 
 		foreach ( $GLOBALS['ran_booster_release_temp_paths'] as $path ) {
@@ -117,8 +116,8 @@ final class ReleaseAcquisitionTest extends TestCase {
 		try {
 			$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 			self::fail( 'A release deleted between inspect and acquire must reject as invalid_release.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $exception ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::INVALID_RELEASE, $exception->reason );
+		} catch ( RepositoryReleaseRejected $exception ) {
+			self::assertSame( 'release_invalid', $exception->primary_reason() );
 		}
 
 		foreach ( $GLOBALS['ran_booster_release_temp_paths'] as $path ) {
@@ -160,7 +159,7 @@ final class ReleaseAcquisitionTest extends TestCase {
 			$provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 			self::fail( 'A live repository identity mismatch must fail acquisition.' );
 		} catch ( RuntimeException $failure ) {
-			self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $failure );
+			self::assertInstanceOf( ProviderRequestFailed::class, $failure );
 			self::assertSame( 409, $failure->getCode() );
 			self::assertStringNotContainsString( '987654321', $failure->getMessage() );
 			self::assertStringNotContainsString( '123456789', $failure->getMessage() );
@@ -192,9 +191,9 @@ final class ReleaseAcquisitionTest extends TestCase {
 			try {
 				$provider->acquire_release( $requested_type, $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 				self::fail( 'Acquiring a ' . $archive_type . ' archive as ' . $requested_type . ' must reject.' );
-			} catch ( RepositoryReleaseAcquisitionRejected $exception ) {
-				self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, $exception->reason );
-				self::assertSame( 'package_type_mismatch', $exception->detail );
+			} catch ( RepositoryReleaseRejected $exception ) {
+				self::assertSame( 'package_type_mismatch', $exception->primary_reason() );
+				self::assertSame( array( 'package_type_mismatch' ), $exception->reasons() );
 			}
 
 			self::assertNotEmpty( $GLOBALS['ran_booster_release_temp_paths'] );
@@ -243,35 +242,35 @@ final class ReleaseAcquisitionTest extends TestCase {
 		$provider   = $this->provider( new RepositoryResolverSecretsStub() );
 		$repository = new RepositoryReference( 'owner/example', '123456789', false, null );
 
-		// Package type mismatch surfaces INCOMPATIBLE with package_type_mismatch detail and cleans temp file.
+		// Package type mismatch surfaces package_type_mismatch and cleans temp file.
 		NeutralReleaseUpdaterFixtures::queue( NeutralReleaseUpdaterFixtures::proof( 'theme' ) );
 		try {
 			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'One-shot acquisition of a theme as a plugin must reject as incompatible.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::INCOMPATIBLE, $rejection->reason );
-			self::assertSame( 'package_type_mismatch', $rejection->detail );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'package_type_mismatch', $rejection->primary_reason() );
+			self::assertSame( array( 'package_type_mismatch' ), $rejection->reasons() );
 		}
 		self::assertNotEmpty( $GLOBALS['ran_booster_release_temp_paths'] );
 		foreach ( $GLOBALS['ran_booster_release_temp_paths'] as $path ) {
 			self::assertFileDoesNotExist( $path );
 		}
 
-		// Repository identity change surfaces typed 409 RepositoryReleaseReadUnavailable.
+		// Repository identity change surfaces typed 409 ProviderRequestFailed.
 		NeutralReleaseUpdaterFixtures::reset();
 		NeutralReleaseUpdaterFixtures::queue( array( NeutralReleaseUpdaterFixtures::response( 200, array( 'id' => 987654321 ) ) ) );
 		try {
 			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'One-shot acquisition with changed repository identity must fail.' );
 		} catch ( RuntimeException $failure ) {
-			self::assertInstanceOf( RepositoryReleaseReadUnavailable::class, $failure );
+			self::assertInstanceOf( ProviderRequestFailed::class, $failure );
 			self::assertSame( 409, $failure->getCode() );
 			$carried = ProviderFailure::carried( $failure );
 			self::assertNotNull( $carried );
 			self::assertSame( 'repository_identity_changed', $carried->reason );
 		}
 
-		// Deleted release rejects as INVALID_RELEASE.
+		// Deleted release rejects as release_invalid.
 		NeutralReleaseUpdaterFixtures::reset();
 		NeutralReleaseUpdaterFixtures::queue(
 			array(
@@ -282,11 +281,11 @@ final class ReleaseAcquisitionTest extends TestCase {
 		try {
 			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'One-shot acquisition of a deleted release must reject as invalid_release.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::INVALID_RELEASE, $rejection->reason );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'release_invalid', $rejection->primary_reason() );
 		}
 
-		// Retagged mutable release rejects as CHANGED through real updater without downloading an archive.
+		// Retagged mutable release rejects as release_changed through real updater without downloading an archive.
 		NeutralReleaseUpdaterFixtures::reset();
 		NeutralReleaseUpdaterFixtures::queue(
 			array(
@@ -300,9 +299,8 @@ final class ReleaseAcquisitionTest extends TestCase {
 		try {
 			$provider->acquire_release_one_shot( 'plugin', $repository, '42', 'v1.2.3', 'stable' );
 			self::fail( 'One-shot acquisition of a retagged mutable release must reject as release_changed.' );
-		} catch ( RepositoryReleaseAcquisitionRejected $rejection ) {
-			self::assertSame( RepositoryReleaseAcquisitionRejected::CHANGED, $rejection->reason );
-			self::assertNull( $rejection->detail );
+		} catch ( RepositoryReleaseRejected $rejection ) {
+			self::assertSame( 'release_changed', $rejection->primary_reason() );
 		}
 		self::assertCount( 2, NeutralReleaseUpdaterFixtures::requests() );
 		self::assertSame( array(), $GLOBALS['ran_booster_release_temp_paths'] );
@@ -324,7 +322,7 @@ final class ReleaseAcquisitionTest extends TestCase {
 			try {
 				$call( $missing_provider );
 				self::fail( 'Missing credential must fail closed for ' . $label . '.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
+			} catch ( ProviderRequestFailed $failure ) {
 				self::assertSame( 401, $failure->getCode(), $label );
 				$carried = ProviderFailure::carried( $failure );
 				self::assertNotNull( $carried, $label );
@@ -348,7 +346,7 @@ final class ReleaseAcquisitionTest extends TestCase {
 			try {
 				$malformed_provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 				self::fail( 'Malformed credential (' . $label . ') must fail closed.' );
-			} catch ( RepositoryReleaseReadUnavailable $failure ) {
+			} catch ( ProviderRequestFailed $failure ) {
 				self::assertSame( 401, $failure->getCode(), $label );
 				self::assertStringNotContainsString( 'ghp_bad', $failure->getMessage(), $label );
 				$carried = ProviderFailure::carried( $failure );
@@ -368,7 +366,7 @@ final class ReleaseAcquisitionTest extends TestCase {
 		try {
 			$store_provider->acquire_release( 'plugin', $repository, '42', 'v1.2.3', $fingerprint, 'stable' );
 			self::fail( 'Credential store outage must fail closed.' );
-		} catch ( RepositoryReleaseReadUnavailable $failure ) {
+		} catch ( ProviderRequestFailed $failure ) {
 			self::assertSame( 503, $failure->getCode() );
 			self::assertStringNotContainsString( 'vault-locked-canary', $failure->getMessage() );
 			$carried = ProviderFailure::carried( $failure );
@@ -393,19 +391,22 @@ final class ReleaseAcquisitionTest extends TestCase {
 		return $provider->inspect_release( 'plugin', $repository, '42', 'v1.2.3', 'stable' )->fingerprint;
 	}
 
-	private function provider( \RAN\RepositoryProvider\ProviderCredentialStore $credentials ): GitHubProvider&RepositoryReleaseAcquirer&RepositoryReleaseOneShotAcquirer {
+	private function provider( \RAN\RepositoryProvider\ProviderCredentialStore $credentials ): GitHubProvider&RepositoryReleaseSupport {
 		$provider = GitHubProvider::create(
 			$credentials,
 			new class() implements AuthenticatedWebhookDeliveryEvidenceReader {
 				public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 					return null;
 				}
+
+				public function has_webhook_profile(): bool {
+					return false;
+				}
 			},
 			NeutralReleaseUpdaterFixtures::registrar()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseAcquirer::class, $provider );
-		self::assertInstanceOf( RepositoryReleaseOneShotAcquirer::class, $provider );
+		self::assertInstanceOf( RepositoryReleaseSupport::class, $provider );
 
 		return $provider;
 	}

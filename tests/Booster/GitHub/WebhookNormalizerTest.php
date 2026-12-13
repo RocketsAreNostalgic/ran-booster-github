@@ -16,7 +16,6 @@ use RAN\RepositoryProvider\WebhookEnvelope;
 use RAN\RepositoryProvider\WebhookRejected;
 use RAN\RepositoryProvider\WebhookRequest;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
-use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\WebhookProfileReaderStub;
 
 final class WebhookNormalizerTest extends TestCase {
 
@@ -32,7 +31,6 @@ final class WebhookNormalizerTest extends TestCase {
 	public function test_selection_loss_refuses_before_emitting_a_verified_push(): void {
 		$calls      = 0;
 		$normalizer = new WebhookNormalizer(
-			new WebhookProfileReaderStub(),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
 			static function () use ( &$calls ): void {
 				if ( ++$calls > 1 ) {
@@ -196,7 +194,7 @@ final class WebhookNormalizerTest extends TestCase {
 			413,
 			fn (): WebhookEnvelope => $normalizer->normalize_webhook( $this->request( $body, 'issues' ) )
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	public function test_missing_processor_verification_is_rejected_after_bounded_headers(): void {
@@ -237,7 +235,7 @@ final class WebhookNormalizerTest extends TestCase {
 				new WebhookRequest( ProviderCode::parse( 'gh' ), $body, $headers, self::RETAINED_HEADERS )
 			)
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	/**
@@ -276,7 +274,7 @@ final class WebhookNormalizerTest extends TestCase {
 				)
 			)
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	/**
@@ -302,7 +300,7 @@ final class WebhookNormalizerTest extends TestCase {
 				new WebhookRequest( ProviderCode::parse( 'gh' ), $body, $headers, self::RETAINED_HEADERS )
 			)
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	/**
@@ -342,7 +340,7 @@ final class WebhookNormalizerTest extends TestCase {
 				new WebhookRequest( ProviderCode::parse( 'gh' ), $body, $headers, self::RETAINED_HEADERS )
 			)
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	/**
@@ -370,7 +368,7 @@ final class WebhookNormalizerTest extends TestCase {
 				new WebhookRequest( ProviderCode::parse( 'gh' ), $body, $headers, self::RETAINED_HEADERS )
 			)
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	/**
@@ -444,7 +442,7 @@ final class WebhookNormalizerTest extends TestCase {
 			self::assertStringNotContainsString( 'body-secret', $exception->getMessage() );
 		}
 
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	public function test_invalid_signature_on_malformed_json_is_rejected_before_json_parsing(): void {
@@ -465,7 +463,7 @@ final class WebhookNormalizerTest extends TestCase {
 			401,
 			fn (): WebhookEnvelope => $normalizer->normalize_webhook( $request )
 		);
-		self::assertSame( 0, $secrets->calls );
+		self::assertSame( 0, $secrets() );
 	}
 
 	/**
@@ -637,6 +635,10 @@ final class WebhookNormalizerTest extends TestCase {
 
 				return null;
 			}
+
+			public function has_webhook_profile(): bool {
+				return false;
+			}
 		};
 		$result     = $this->normalizer( array(), $deliveries )->diagnose_webhook_readiness();
 
@@ -690,6 +692,10 @@ final class WebhookNormalizerTest extends TestCase {
 			public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 				throw new \RuntimeException( 'delivery-evidence-canary' );
 			}
+
+			public function has_webhook_profile(): bool {
+				return true;
+			}
 		};
 		$result     = $this->normalizer( null, $deliveries )->diagnose_webhook_readiness();
 		$output     = implode( ' ', $result->to_array() );
@@ -701,8 +707,15 @@ final class WebhookNormalizerTest extends TestCase {
 
 	public function test_webhook_readiness_safely_reports_unreadable_configuration(): void {
 		$result = ( new WebhookNormalizer(
-			new WebhookProfileReaderStub( unreadable: true ),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new class() implements AuthenticatedWebhookDeliveryEvidenceReader {
+				public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
+					return null;
+				}
+
+				public function has_webhook_profile(): bool {
+					throw new \RuntimeException( 'github-webhook-secret-canary' );
+				}
+			}
 		) )->diagnose_webhook_readiness();
 		$output = implode( ' ', $result->to_array() );
 
@@ -763,7 +776,7 @@ final class WebhookNormalizerTest extends TestCase {
 
 	/**
 	 * @param list<array<string, mixed>>|null $profiles Secret profiles.
-	 * @return array{WebhookNormalizer, WebhookProfileReaderStub}
+	 * @return array{WebhookNormalizer, \Closure(): int}
 	 */
 	private function counting_normalizer(
 		?array $profiles = null,
@@ -772,9 +785,26 @@ final class WebhookNormalizerTest extends TestCase {
 		$profiles   ??= array( $this->profile( self::OWNER_SECRET, 'owner', 'RocketsAreNostalgic' ) );
 		$deliveries ??= new EmptyAuthenticatedWebhookDeliveryEvidenceReader();
 
-		$profile_reader = new WebhookProfileReaderStub( array() !== $profiles );
+		$reader = new class( array() !== $profiles, $deliveries ) implements AuthenticatedWebhookDeliveryEvidenceReader {
+			public int $calls = 0;
 
-		return array( new WebhookNormalizer( $profile_reader, $deliveries ), $profile_reader );
+			public function __construct(
+				private bool $configured,
+				private AuthenticatedWebhookDeliveryEvidenceReader $inner
+			) {
+			}
+
+			public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
+				return $this->inner->latest_authenticated_delivery();
+			}
+
+			public function has_webhook_profile(): bool {
+				++$this->calls;
+				return $this->configured;
+			}
+		};
+
+		return array( new WebhookNormalizer( $reader ), static fn (): int => $reader->calls );
 	}
 
 	private function delivery_reader( ?AuthenticatedWebhookDeliveryEvidence $evidence ): AuthenticatedWebhookDeliveryEvidenceReader {
@@ -784,6 +814,10 @@ final class WebhookNormalizerTest extends TestCase {
 
 			public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 				return $this->evidence;
+			}
+
+			public function has_webhook_profile(): bool {
+				return true;
 			}
 		};
 	}

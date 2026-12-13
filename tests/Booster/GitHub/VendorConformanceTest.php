@@ -14,26 +14,18 @@ use RAN\Provider\ProviderCapability;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidence;
 use RAN\RepositoryProvider\AuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\RepositoryProvider\CredentialValidator;
-use RAN\RepositoryProvider\CredentialedPublicRepositoryBrowser;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicySupplier;
 use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderRegistry;
 use RAN\RepositoryProvider\ProviderRegistrationContext;
 use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
-use RAN\RepositoryProvider\ProviderWebhookProfileReader;
 use RAN\RepositoryProvider\RepositoryBranchLister;
 use RAN\RepositoryProvider\RepositoryBrowser;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseAcquirer;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateListing;
-use RAN\RepositoryProvider\RepositoryReleaseInspector;
-use RAN\RepositoryProvider\RepositoryReleaseMetadata;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTargets;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquirer;
+use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
-use RAN\RepositoryProvider\RepositoryWebhookSettingsLink;
 use RAN\RepositoryProvider\WebhookNormalizer;
 use ReflectionClass;
 use ReflectionMethod;
@@ -100,7 +92,7 @@ final class VendorConformanceTest extends TestCase {
 				)
 			)
 		);
-		self::assertSame( ProviderWebhookProfileReader::class, (string) $webhook_parameter->getType() );
+		self::assertSame( AuthenticatedWebhookDeliveryEvidenceReader::class, (string) $webhook_parameter->getType() );
 	}
 
 	#[RunInSeparateProcess]
@@ -122,11 +114,6 @@ final class VendorConformanceTest extends TestCase {
 				++$this->reads;
 				return null;
 			}
-
-			public function has_webhook_profile(): bool {
-				++$this->reads;
-				return false;
-			}
 		};
 		$delivery_evidence  = new class() implements AuthenticatedWebhookDeliveryEvidenceReader {
 			public int $reads = 0;
@@ -134,6 +121,11 @@ final class VendorConformanceTest extends TestCase {
 			public function latest_authenticated_delivery(): ?AuthenticatedWebhookDeliveryEvidence {
 				++$this->reads;
 				return null;
+			}
+
+			public function has_webhook_profile(): bool {
+				++$this->reads;
+				return false;
 			}
 		};
 		$policies           = new ProviderSecretPolicyCatalog();
@@ -186,34 +178,28 @@ final class VendorConformanceTest extends TestCase {
 			array(
 				CredentialValidator::class,
 				RepositoryBrowser::class,
-				CredentialedPublicRepositoryBrowser::class,
 				RepositoryBranchLister::class,
 				ProviderCredentialPolicySupplier::class,
 				WebhookNormalizer::class,
-				RepositoryWebhookSettingsLink::class,
 				RepositoryWebhookLifecycle::class,
-				RepositoryReleaseAcquirer::class,
-				RepositoryReleaseOneShotAcquirer::class,
-				RepositoryReleaseCandidateListing::class,
-				RepositoryReleaseInspector::class,
-				RepositoryReleaseMetadata::class,
-				RepositoryReleaseNativeTargets::class,
+				RepositoryReleaseSupport::class,
 			) as $capability
 		) {
 			self::assertTrue( ( new \ReflectionClass( $capability ) )->isSubclassOf( ProviderCapability::class ) );
 			self::assertSame( $provider, $registry->require_capability( 'gh', $capability ) );
 		}
-		$release_metadata = $registry->require_capability( 'gh', RepositoryReleaseMetadata::class );
-		$repository       = new RepositoryReference( 'owner/repository', '42', false, null );
-		self::assertSame( 'https://github.com/owner/repository', $release_metadata->expected_update_uri( $repository ) );
-		self::assertSame( 'https://github.com/owner/repository/releases/tag/v1.0.0%2Bbuild', $release_metadata->release_details_url( $repository, 'v1.0.0+build' ) );
-		self::assertSame( '', $release_metadata->release_details_url( $repository, '' ) );
-		self::assertSame( '', $release_metadata->expected_update_uri( new RepositoryReference( 'owner name/repository', '42', false, null ) ) );
+		$release_support = $registry->require_capability( 'gh', RepositoryReleaseSupport::class );
+		$repository      = new RepositoryReference( 'owner/repository', '42', false, null );
+		self::assertSame( 'https://github.com/owner/repository', $release_support->expected_update_uri( $repository ) );
+		self::assertSame( 'https://github.com/owner/repository/releases/tag/v1.0.0%2Bbuild', $release_support->release_details_url( $repository, 'v1.0.0+build' ) );
+		self::assertSame( '', $release_support->release_details_url( $repository, '' ) );
+		self::assertSame( '', $release_support->expected_update_uri( new RepositoryReference( 'owner name/repository', '42', false, null ) ) );
 
 		self::assertSame( $provider->get_credential_policy(), $policies->credential_policy( 'gh' ) );
 		self::assertSame( $provider->get_webhook_policy(), $policies->webhook_policy( 'gh' ) );
 		self::assertSame( array( 'RAN_BOOSTER_GITHUB_TOKEN' ), $policies->credential_policy( 'gh' )->get_constant_names() );
 		self::assertSame( 'x-hub-signature-256', $policies->webhook_policy( 'gh' )->get_signature_header() );
+		self::assertSame( 'https://github.com/owner/repository/settings/hooks', $policies->webhook_policy( 'gh' )->repository_webhook_settings_url( 'owner/repository' ) );
 
 		self::assertFalse( class_exists( 'RAN\\BoosterServiceProvider', false ) );
 		self::assertFalse( class_exists( 'RAN\\Internal\\CoreContainer', false ) );

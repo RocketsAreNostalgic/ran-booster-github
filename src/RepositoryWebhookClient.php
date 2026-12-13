@@ -618,7 +618,7 @@ final class RepositoryWebhookClient {
 
 	/**
 	 * Keep post-delete readback failure ambiguous while preserving typed transport/rate-limit cause
-	 * and bounded retry guidance within the API 15 `RepositoryWebhookOperationResult` value object.
+	 * and bounded retry guidance within the API 16 `RepositoryWebhookOperationResult` value object.
 	 */
 	private function remove_readback_unavailable_result(
 		RepositoryWebhookOperationResult $readback_failure,

@@ -6,7 +6,7 @@ missing keys, invalid retry values and non-listing cleanup states remain invalid
 candidate data. Failed listings never become empty candidate lists.
 
 Credential, repository-access and rate-limit failures retain
-`RepositoryReleaseReadUnavailable`, preserving Core's existing read fallback.
+`ProviderRequestFailed`, preserving Core's existing read fallback.
 Other failures remain operational exceptions. The updater's coarse codes do not
 prove a particular HTTP status, missing credential, expired credential, transport
 cause, superseded operation or missing release asset; the provider does not guess.

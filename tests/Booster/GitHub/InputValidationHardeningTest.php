@@ -95,7 +95,7 @@ final class InputValidationHardeningTest extends TestCase {
 			);
 			$settings_error = null;
 			try {
-				$provider->repository_webhook_settings_url( $invalid_locator );
+				$provider->get_webhook_policy()->repository_webhook_settings_url( $invalid_locator );
 			} catch ( RuntimeException $exception ) {
 				$settings_error = $exception;
 			}
@@ -110,7 +110,7 @@ final class InputValidationHardeningTest extends TestCase {
 
 			$settings_error = null;
 			try {
-				$provider->repository_webhook_settings_url( $newline_locator );
+				$provider->get_webhook_policy()->repository_webhook_settings_url( $newline_locator );
 			} catch ( RuntimeException $exception ) {
 				$settings_error = $exception;
 			}
