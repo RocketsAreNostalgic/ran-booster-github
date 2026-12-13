@@ -12,7 +12,9 @@ use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\GitHubHttpClient;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\BoosterGitHubProvider\V1\RepositoryBrowser;
+use RAN\RepositoryProvider\ArchiveRequest;
 use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderCredentialStore;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\ProviderRequestFailed;
 use RAN\RepositoryProvider\RepositoryBranchListRequest;
@@ -1665,6 +1667,291 @@ final class RepositoryResolverTest extends TestCase {
 		$all_invalid_partial = $browser->list_branches( new RepositoryBranchListRequest( $reference ) );
 		self::assertSame( array(), $all_invalid_partial->branches );
 		self::assertSame( RepositoryBranchListResult::RATE_LIMIT, $all_invalid_partial->partial_reason );
+	}
+
+	#[DataProvider( 'save_descriptor_reuse_contexts' )]
+	public function test_save_branch_probe_reuses_matching_resolved_descriptor_once_and_reinstall_verifies_freshly(
+		string $lookup_locator,
+		bool $is_private,
+		?string $credential_id
+	): void {
+		$sha         = str_repeat( 'a', 40 );
+		$next_sha    = str_repeat( 'b', 40 );
+		$commit_ok   = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => $sha,
+		);
+		$commit_next = array(
+			'response' => array( 'code' => 200 ),
+			'body'     => $next_sha,
+		);
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( $is_private ),
+				$commit_ok,
+				$this->repository_identity_response( $is_private ),
+				$commit_next,
+			)
+		);
+		$secrets  = new RepositoryResolverSecretsStub(
+			null === $credential_id ? array() : array( $credential_id => self::TOKEN )
+		);
+		$provider = $this->provider( $secrets );
+
+		// Save: resolve_repository() + immediately following branch probe prepare_archive() make only 1 repo lookup.
+		$descriptor = $provider->resolve_repository( new RepositoryLookupRequest( $lookup_locator, $credential_id ) );
+		$reference  = RepositoryReference::from_descriptor( $descriptor );
+		$probe      = $provider->prepare_archive( new ArchiveRequest( $reference, 'main' ) );
+		try {
+			self::assertSame( $sha, $probe->get_resolved_ref() );
+		} finally {
+			$probe->cleanup();
+		}
+
+		$save_requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
+		self::assertSame(
+			array(
+				'https://api.github.com/repos/' . $lookup_locator,
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/commits/main',
+			),
+			array_column( $save_requests, 'url' )
+		);
+		if ( null === $credential_id ) {
+			self::assertSame( array(), $secrets->lookups );
+			self::assertArrayNotHasKey( 'Authorization', $save_requests[1]['arguments']['headers'] );
+		} else {
+			self::assertSame( 'Bearer ' . self::TOKEN, $save_requests[1]['arguments']['headers']['Authorization'] ?? null );
+		}
+
+		// Save and Reinstall deployment step (second prepare_archive) must NOT reuse the consumed descriptor.
+		$deploy = $provider->prepare_archive( new ArchiveRequest( $reference, 'main' ) );
+		try {
+			self::assertSame( $next_sha, $deploy->get_resolved_ref() );
+		} finally {
+			$deploy->cleanup();
+		}
+
+		self::assertSame(
+			array(
+				'https://api.github.com/repos/' . $lookup_locator,
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/commits/main',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/commits/main',
+			),
+			array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+		);
+	}
+
+	/** @return iterable<string, array{string, bool, ?string}> */
+	public static function save_descriptor_reuse_contexts(): iterable {
+		yield 'public anonymous with canonicalized casing' => array( 'rocketsarenostalgic/example-plugin', false, null );
+		yield 'public with explicit lookup credential' => array( 'RocketsAreNostalgic/example-plugin', false, 'lookup-profile' );
+		yield 'private with explicit credential' => array( 'RocketsAreNostalgic/example-plugin', true, 'private-profile' );
+	}
+
+	#[DataProvider( 'mismatched_descriptor_reuse_cases' )]
+	public function test_immutable_ref_forces_fresh_repository_lookup_when_context_mismatches(
+		bool $resolved_private,
+		?string $resolved_credential,
+		string $probe_locator,
+		string $probe_repository_id,
+		?string $probe_credential,
+		bool $probe_private,
+		bool $expect_identity_change
+	): void {
+		$sha = str_repeat( 'c', 40 );
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( $resolved_private ),
+				$this->response(
+					200,
+					array(
+						'id'             => '987654321',
+						'full_name'      => $probe_locator,
+						'private'        => $probe_private,
+						'default_branch' => 'main',
+					)
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $sha,
+				),
+			)
+		);
+		$secrets = new RepositoryResolverSecretsStub(
+			array(
+				'profile-a' => self::TOKEN,
+				'profile-b' => 'github-other-token-canary',
+			)
+		);
+		$browser = new RepositoryBrowser( $secrets );
+		$browser->repository( 'RocketsAreNostalgic/example-plugin', $resolved_credential );
+
+		if ( $expect_identity_change ) {
+			try {
+				$browser->immutable_ref( $probe_locator, 'main', $probe_repository_id, $probe_credential, $probe_private );
+				self::fail( 'Mismatched repository ID must force a fresh lookup and fail closed.' );
+			} catch ( ProviderRequestFailed $failure ) {
+				self::assertSame( 'repository_identity_changed', $failure->failure->reason );
+			}
+			self::assertSame(
+				array(
+					'https://api.github.com/repos/RocketsAreNostalgic/example-plugin',
+					'https://api.github.com/repos/' . $probe_locator,
+				),
+				array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+			);
+			return;
+		}
+
+		$resolved = $browser->immutable_ref( $probe_locator, 'main', $probe_repository_id, $probe_credential, $probe_private );
+		self::assertSame( $sha, $resolved );
+		self::assertSame(
+			array(
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin',
+				'https://api.github.com/repos/' . $probe_locator,
+				'https://api.github.com/repos/' . $probe_locator . '/commits/main',
+			),
+			array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+		);
+	}
+
+	/** @return iterable<string, array{bool, ?string, string, string, ?string, bool, bool}> */
+	public static function mismatched_descriptor_reuse_cases(): iterable {
+		yield 'lookup credential to anonymous' => array( false, 'profile-a', 'RocketsAreNostalgic/example-plugin', '987654321', null, false, false );
+		yield 'anonymous to explicit credential' => array( false, null, 'RocketsAreNostalgic/example-plugin', '987654321', 'profile-a', false, false );
+		yield 'different explicit credentials' => array( true, 'profile-a', 'RocketsAreNostalgic/example-plugin', '987654321', 'profile-b', true, false );
+		yield 'public resolved to private probe' => array( false, 'profile-a', 'RocketsAreNostalgic/example-plugin', '987654321', 'profile-a', true, false );
+		yield 'private resolved to public probe' => array( true, 'profile-a', 'RocketsAreNostalgic/example-plugin', '987654321', 'profile-a', false, false );
+		yield 'different locator' => array( false, null, 'RocketsAreNostalgic/other-plugin', '987654321', null, false, false );
+		yield 'non-exact locator casing' => array( false, null, 'rocketsarenostalgic/example-plugin', '987654321', null, false, false );
+		yield 'mismatched repository ID' => array( false, null, 'RocketsAreNostalgic/example-plugin', '111111111', null, false, true );
+	}
+
+	public function test_rotated_credential_material_and_intervening_calls_invalidate_one_shot_descriptor_reuse(): void {
+		$sha = str_repeat( 'd', 40 );
+
+		// Same credential ID whose underlying secret rotated between repository() and immutable_ref() forces a fresh lookup.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( true ),
+				$this->repository_identity_response( true ),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $sha,
+				),
+			)
+		);
+		$reads = 0;
+		$store = $this->createMock( ProviderCredentialStore::class );
+		$store->method( 'credential_material' )->willReturnCallback(
+			static function ( ?string $id ) use ( &$reads ): array {
+				++$reads;
+				return array(
+					'id'     => $id ?? 'default-profile',
+					'secret' => 1 === $reads ? 'token-before-rotation' : 'token-after-rotation',
+				);
+			}
+		);
+		$rotating_browser = new RepositoryBrowser( $store );
+		$rotating_browser->repository( 'RocketsAreNostalgic/example-plugin', 'profile-a' );
+		self::assertSame( $sha, $rotating_browser->immutable_ref( 'RocketsAreNostalgic/example-plugin', 'main', '987654321', 'profile-a', true ) );
+		self::assertCount( 3, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+
+		// Default-authenticated repository() lookup does not satisfy an anonymous immutable_ref() lookup.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( false ),
+				$this->repository_identity_response( false ),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $sha,
+				),
+			)
+		);
+		$default_browser = new RepositoryBrowser( $store );
+		$default_browser->repository( 'RocketsAreNostalgic/example-plugin', null, 15, null, true );
+		self::assertSame( $sha, $default_browser->immutable_ref( 'RocketsAreNostalgic/example-plugin', 'main', '987654321', null, false ) );
+		self::assertCount( 3, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+
+		// A rejected invalid branch clears the one-shot descriptor so a subsequent valid call fetches fresh metadata.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( false ),
+				$this->repository_identity_response( false ),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $sha,
+				),
+			)
+		);
+		$browser = new RepositoryBrowser( new RepositoryResolverSecretsStub() );
+		$browser->repository( 'RocketsAreNostalgic/example-plugin' );
+		try {
+			$browser->immutable_ref( 'RocketsAreNostalgic/example-plugin', 'bad..branch', '987654321' );
+			self::fail( 'Invalid branch syntax must still fail closed.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 400, $failure->getCode() );
+		}
+		self::assertSame( $sha, $browser->immutable_ref( 'RocketsAreNostalgic/example-plugin', 'main', '987654321' ) );
+		self::assertCount( 3, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+
+		// An intervening operation (e.g. current_branch_head) clears the one-shot descriptor.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( false ),
+				$this->response(
+					200,
+					array(
+						'name'   => 'main',
+						'commit' => array( 'sha' => $sha ),
+					)
+				),
+				$this->repository_identity_response( false ),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $sha,
+				),
+			)
+		);
+		$browser->repository( 'RocketsAreNostalgic/example-plugin' );
+		self::assertSame( $sha, $browser->current_branch_head( 'RocketsAreNostalgic/example-plugin', 'main' ) );
+		self::assertSame( $sha, $browser->immutable_ref( 'RocketsAreNostalgic/example-plugin', 'main', '987654321' ) );
+		self::assertSame(
+			array(
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/branches/main',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/commits/main',
+			),
+			array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+		);
+
+		// Missing branch on a reused descriptor still fails closed with ref_not_found.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				$this->repository_identity_response( false ),
+				$this->error_response( 404, array() ),
+				$this->response( 200, array() ),
+			)
+		);
+		$provider   = $this->provider( new RepositoryResolverSecretsStub() );
+		$descriptor = $provider->resolve_repository( new RepositoryLookupRequest( 'RocketsAreNostalgic/example-plugin' ) );
+		try {
+			$provider->prepare_archive( new ArchiveRequest( RepositoryReference::from_descriptor( $descriptor ), 'missing-branch' ) );
+			self::fail( 'Missing branch must still fail closed even when the repository descriptor was reused.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'ref_not_found', $failure->failure->reason );
+			self::assertSame( 404, $failure->failure->http_status );
+		}
+		self::assertSame(
+			array(
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/commits/missing-branch',
+				'https://api.github.com/repos/RocketsAreNostalgic/example-plugin/branches?per_page=1',
+			),
+			array_column( \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests(), 'url' )
+		);
 	}
 
 	private function provider( RepositoryResolverSecretsStub $secrets ): GitHubProvider {

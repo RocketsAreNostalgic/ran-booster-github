@@ -83,7 +83,7 @@ final readonly class WebhookNormalizer implements WebhookNormalizerContract {
 				ProviderDiagnosticResult::WARNING,
 				'gh.webhook.delivery_authenticated_unmatched',
 				sprintf(
-					'Site-wide Push-to-Deploy check: Booster authenticated a GitHub push delivery at %s site time, but it matched no managed package. This result is not scoped to the repository selected above.',
+					'Site-wide Push-to-Deploy check: Booster authenticated a GitHub push delivery at %s UTC, but it matched no managed package. This result is not scoped to the repository selected above.',
 					$evidence->received_at
 				),
 				'Check repository identity, configured branch, and package deployment policy across managed GitHub repositories, then send a fresh push.'
@@ -94,7 +94,7 @@ final readonly class WebhookNormalizer implements WebhookNormalizerContract {
 			ProviderDiagnosticResult::PASSED,
 			'gh.webhook.delivery_authenticated',
 			sprintf(
-				'Site-wide Push-to-Deploy check: Booster authenticated a GitHub push delivery at %s site time and matched at least one managed package. This result is not scoped to the repository selected above.',
+				'Site-wide Push-to-Deploy check: Booster authenticated a GitHub push delivery at %s UTC and matched at least one managed package. This result is not scoped to the repository selected above.',
 				$evidence->received_at
 			),
 			'Review Deployment activity for the package outcome. If the webhook secret or provider hook changed after this time, send a fresh push.'
