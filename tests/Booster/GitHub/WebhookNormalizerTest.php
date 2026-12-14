@@ -668,7 +668,8 @@ final class WebhookNormalizerTest extends TestCase {
 
 		self::assertSame( ProviderDiagnosticResult::PASSED, $result->status );
 		self::assertSame( 'gh.webhook.delivery_authenticated', $result->code );
-		self::assertStringContainsString( '2026-07-26 18:30:00 site time', $result->message );
+		self::assertStringContainsString( '2026-07-26 18:30:00 UTC', $result->message );
+		self::assertStringNotContainsString( 'site time', $result->message );
 		self::assertStringContainsString( 'matched at least one managed package', $result->message );
 		self::assertStringContainsString( 'not scoped to the repository selected above', $result->message );
 		self::assertStringContainsString( 'If the webhook secret or provider hook changed after this time', $result->remediation );
@@ -682,6 +683,8 @@ final class WebhookNormalizerTest extends TestCase {
 
 		self::assertSame( ProviderDiagnosticResult::WARNING, $result->status );
 		self::assertSame( 'gh.webhook.delivery_authenticated_unmatched', $result->code );
+		self::assertStringContainsString( '2026-07-26 18:31:00 UTC', $result->message );
+		self::assertStringNotContainsString( 'site time', $result->message );
 		self::assertStringContainsString( 'matched no managed package', $result->message );
 		self::assertStringContainsString( 'not scoped to the repository selected above', $result->message );
 		self::assertStringContainsString( 'repository identity, configured branch, and package deployment policy', strtolower( $result->remediation ) );

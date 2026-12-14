@@ -38,6 +38,9 @@ final class RepositoryBrowser {
 
 	private ProviderCredentialStore $credentials;
 
+	/** @var array{descriptor: RepositoryDescriptor, credential_id: ?string, authenticated: bool, credential_fingerprint: ?string}|null */
+	private ?array $recent_repository = null;
+
 	public function __construct( ProviderCredentialStore $credentials, private ?\Closure $assert_operation = null ) {
 		$this->credentials = $credentials;
 	}
@@ -48,7 +51,8 @@ final class RepositoryBrowser {
 	 * An omitted credential deliberately means an anonymous request, even when
 	 * the site has a default GitHub credential. A selected credential is looked
 	 * up only in GitHub's provider scope and is never included in the URL or an
-	 * exception message.
+	 * exception message. Records the verified descriptor in memory for one-shot
+	 * reuse by an immediately following immutable_ref() call in the same context.
 	 */
 	public function repository(
 		string $full_name,
@@ -57,21 +61,39 @@ final class RepositoryBrowser {
 		?int $response_size = null,
 		bool $authenticate_default = false
 	): RepositoryDescriptor {
-		$full_name = $this->validate_repository_name( $full_name );
-		$headers   = $this->request_headers();
+		$this->recent_repository = null;
+		$credential_fingerprint  = null;
+		$repository              = $this->fetch_repository(
+			$full_name,
+			$credential_id,
+			$timeout,
+			$response_size,
+			$authenticate_default,
+			$credential_fingerprint
+		);
+		$this->recent_repository = array(
+			'descriptor'             => $repository,
+			'credential_id'          => $credential_id,
+			'authenticated'          => null !== $credential_id || $authenticate_default,
+			'credential_fingerprint' => $credential_fingerprint,
+		);
 
-		if ( null !== $credential_id || $authenticate_default ) {
-			$credential = $this->read_credential_material( $credential_id );
-			$token      = is_array( $credential ) && isset( $credential['secret'] ) && is_string( $credential['secret'] )
-				? trim( $credential['secret'] )
-				: '';
+		return $repository;
+	}
 
-			if ( '' === $token ) {
-				$this->fail_request( null === $credential ? 'credential_missing' : 'credential_format_invalid' );
-			}
-
-			$headers['Authorization'] = 'Bearer ' . $token;
-		}
+	/**
+	 * @param-out ?string $credential_fingerprint
+	 */
+	private function fetch_repository(
+		string $full_name,
+		?string $credential_id = null,
+		float|int $timeout = 15,
+		?int $response_size = null,
+		bool $authenticate_default = false,
+		?string &$credential_fingerprint = null
+	): RepositoryDescriptor {
+		$full_name                                = $this->validate_repository_name( $full_name );
+		list( $headers, $credential_fingerprint ) = $this->authenticated_request_context( $credential_id, $authenticate_default );
 
 		$arguments = GitHubHttpClient::build_request_args( $timeout, $headers, $response_size );
 
@@ -131,9 +153,11 @@ final class RepositoryBrowser {
 		?string $credential_id = null,
 		bool $is_private = false
 	): string {
+		$this->recent_repository = null;
+
 		$full_name = $this->validate_repository_name( $full_name );
 		$branch    = $this->validate_branch( $branch );
-		$identity  = $this->repository( $full_name, $credential_id, 15, 65536, $is_private );
+		$identity  = $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private );
 
 		if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
 			$this->fail_request( 'repository_identity_changed' );
@@ -144,6 +168,10 @@ final class RepositoryBrowser {
 
 	/**
 	 * Resolve a branch, tag or commit to an immutable repository-bound commit.
+	 *
+	 * Consumes any immediately preceding in-memory repository() descriptor once
+	 * when the exact locator, repository ID, visibility, and active credential
+	 * context all match; otherwise fetches fresh repository metadata.
 	 */
 	public function immutable_ref(
 		string $full_name,
@@ -152,15 +180,29 @@ final class RepositoryBrowser {
 		?string $credential_id = null,
 		bool $is_private = false
 	): string {
-		$full_name = $this->validate_repository_name( $full_name );
-		$ref       = $this->validate_ref( $ref );
-		$identity  = $this->repository( $full_name, $credential_id, 15, 65536, $is_private );
+		$recent                  = $this->recent_repository;
+		$this->recent_repository = null;
 
-		if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
-			$this->fail_request( 'repository_identity_changed' );
+		$full_name     = $this->validate_repository_name( $full_name );
+		$ref           = $this->validate_ref( $ref );
+		$probe_headers = $this->reusable_request_headers(
+			$recent,
+			$full_name,
+			$expected_repository_id,
+			$credential_id,
+			$is_private
+		);
+
+		if ( null === $probe_headers ) {
+			$identity = $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private );
+
+			if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
+				$this->fail_request( 'repository_identity_changed' );
+			}
+
+			$probe_headers = $this->authenticated_request_headers( $credential_id, $is_private );
 		}
 
-		$probe_headers     = $this->authenticated_request_headers( $credential_id, $is_private );
 		$headers           = $probe_headers;
 		$headers['Accept'] = 'application/vnd.github.sha';
 		$response          = $this->guarded_get(
@@ -222,6 +264,8 @@ final class RepositoryBrowser {
 		?string $credential_id = null,
 		bool $is_private = false
 	): string {
+		$this->recent_repository = null;
+
 		$full_name = $this->validate_repository_name( $full_name );
 		$branch    = $this->validate_branch( $branch );
 
@@ -296,6 +340,8 @@ final class RepositoryBrowser {
 
 	/** Check one normalized repository-relative directory at an immutable ref. */
 	public function path_exists( string $full_name, string $ref, string $path, ?string $credential_id = null, bool $is_private = false ): bool {
+		$this->recent_repository = null;
+
 		$full_name = $this->validate_repository_name( $full_name );
 		try {
 			$path = RepositoryRelativePath::normalize( $path );
@@ -355,6 +401,7 @@ final class RepositoryBrowser {
 	}
 
 	public function validate_credential( string $credential_id, float $timeout = 15.0 ): CredentialValidationResult {
+		$this->recent_repository = null;
 		try {
 			$credential = $this->read_credential_material( $credential_id );
 		} catch ( RuntimeException $exception ) {
@@ -455,12 +502,15 @@ final class RepositoryBrowser {
 	}
 
 	public function browse( RepositoryBrowseRequest $request ): RepositoryBrowseResult {
+		$this->recent_repository = null;
 		return RepositoryBrowseMode::PUBLIC_OWNER === $request->get_mode()
 			? $this->browse_public( $request )
 			: $this->browse_accessible( $request );
 	}
 
 	public function list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult {
+		$this->recent_repository = null;
+
 		$full_name = $this->validate_repository_name( $request->repository->locator );
 		$encoded   = $this->encode_repository_name( $full_name );
 		$headers   = $this->authenticated_request_headers( $request->repository->credential_id, $request->repository->private );
@@ -891,12 +941,51 @@ final class RepositoryBrowser {
 		return GitHubHttpClient::build_headers( api_version: GitHubHttpClient::API_VERSION );
 	}
 
+	/**
+	 * @param array{descriptor: RepositoryDescriptor, credential_id: ?string, authenticated: bool, credential_fingerprint: ?string}|null $recent
+	 * @return array<string, string>|null
+	 */
+	private function reusable_request_headers(
+		?array $recent,
+		string $full_name,
+		string $expected_repository_id,
+		?string $credential_id,
+		bool $is_private
+	): ?array {
+		$authenticated = null !== $credential_id || $is_private;
+		if ( null === $recent
+			|| $recent['authenticated'] !== $authenticated
+			|| $recent['credential_id'] !== $credential_id
+			|| $recent['descriptor']->private !== $is_private
+			|| ! hash_equals( $recent['descriptor']->locator, $full_name )
+			|| ! hash_equals( $expected_repository_id, $recent['descriptor']->provider_repository_id )
+		) {
+			return null;
+		}
+
+		list( $headers, $fingerprint ) = $this->authenticated_request_context( $credential_id, $is_private );
+		if ( null === $recent['credential_fingerprint'] && null === $fingerprint ) {
+			return $headers;
+		}
+
+		return null !== $recent['credential_fingerprint']
+			&& null !== $fingerprint
+			&& hash_equals( $recent['credential_fingerprint'], $fingerprint )
+			? $headers
+			: null;
+	}
+
 	/** @return array<string, string> */
 	private function authenticated_request_headers( ?string $credential_id, bool $is_private ): array {
+		return $this->authenticated_request_context( $credential_id, $is_private )[0];
+	}
+
+	/** @return array{0: array<string, string>, 1: ?string} */
+	private function authenticated_request_context( ?string $credential_id, bool $authenticate_default ): array {
 		$headers = $this->request_headers();
 
-		if ( ! $is_private && null === $credential_id ) {
-			return $headers;
+		if ( ! $authenticate_default && null === $credential_id ) {
+			return array( $headers, null );
 		}
 
 		$credential = $this->read_credential_material( $credential_id );
@@ -909,8 +998,11 @@ final class RepositoryBrowser {
 		}
 
 		$headers['Authorization'] = 'Bearer ' . $token;
+		$resolved_id              = is_array( $credential ) && is_string( $credential['id'] ?? null )
+			? $credential['id']
+			: '';
 
-		return $headers;
+		return array( $headers, hash( 'sha256', $resolved_id . "\0" . $token ) );
 	}
 
 	private function validate_repository_name( string $full_name ): string {
