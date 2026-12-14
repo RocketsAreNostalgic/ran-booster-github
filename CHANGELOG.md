@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.36...v1.0.0-beta.37) (2026-12-14)
+
+
+### Bug Fixes
+
+* **provider:** label UTC webhook time and reuse save descriptor ([#185](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/185)) ([90c4986](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/90c49867722f897cd2c2c51116a4c2a88e2f80d6))
+
 ## [1.0.0-beta.36](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.35...v1.0.0-beta.36) (2026-12-13)
 
 
