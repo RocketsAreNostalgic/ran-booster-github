@@ -58,7 +58,7 @@ requires the full 11-field broker status payload, including nullable/array
 protocol-12 qualification does not mean the certified host or Example consumer
 resolves that runtime; each retains its own locked dependency composition.
 
-**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 16 / v4 contract definitions against Core (`7a203ed0`, `beta.55` Strategy X certification), as identified in [the contribution guide](CONTRIBUTING.md). Earlier API 15 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
+**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 16 / v4 contract definitions against Core (`7a203ed0`, `beta.55` Strategy X certification), as named in the `host-contract` job in [CI](.github/workflows/ci.yml). Earlier API 15 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
 
 This is prerelease software. Pin an immutable release and retain the consuming
 application's lockfile. Public contracts and prerelease persistence formats can
