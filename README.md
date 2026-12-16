@@ -36,7 +36,7 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 | Outer Provider API | Exactly `16`; not compatible with API 15 or earlier |
 | Webhook lifecycle capability | Stateless `RepositoryWebhookLifecycle` (`repository-webhook-management/4`) |
 | Shared repository paths | `ran/updater-support ^1.0.0-beta.12`, locked beta.13 |
-| Release updater | `ran/wp-release-updater ^1.0.0-beta.31`, locked beta.31 / runtime protocol 12 |
+| Release updater | `ran/wp-release-updater ^1.0.0-beta.29`, locked beta.31 / runtime protocol 12 |
 
 The package version, `V1` PHP namespace, outer Provider API and updater runtime
 protocol are separate contracts.

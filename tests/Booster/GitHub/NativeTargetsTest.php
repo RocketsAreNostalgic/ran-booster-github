@@ -509,20 +509,27 @@ final class NativeTargetsTest extends TestCase {
 		self::assertSame( 'github_updater_registrar_incompatible', $target->status()->failure_code );
 	}
 
-	/** @return iterable<string, array{string, string}> */
+	/** @return iterable<string, array{string, string, bool}> */
 	public static function register_failure_cases(): iterable {
-		yield 'registrar returns null' => array( 'null_updater', 'github_updater_registrar_incompatible' );
-		yield 'registrar throws logic exception' => array( 'registrar_logic', 'github_updater_register_incompatible' );
-		yield 'registrar throws runtime exception' => array( 'registrar_runtime', 'github_updater_register_failed' );
-		yield 'updater register throws logic exception' => array( 'updater_logic', 'github_updater_register_incompatible' );
-		yield 'declined with broker terminal code' => array( 'declined_inactive', 'github_updater_installed_header_missing' );
-		yield 'declined with unregistered status falls back' => array( 'declined_new', 'github_updater_register_declined' );
+		yield 'registrar returns null' => array( 'null_updater', 'github_updater_registrar_incompatible', false );
+		yield 'registrar throws logic exception' => array( 'registrar_logic', 'github_updater_register_incompatible', false );
+		yield 'registrar throws runtime exception' => array( 'registrar_runtime', 'github_updater_register_failed', false );
+		yield 'updater register throws logic exception' => array( 'updater_logic', 'github_updater_register_incompatible', true );
+		yield 'updater register throws runtime exception' => array( 'updater_runtime', 'github_updater_register_failed', true );
+		yield 'declined with broker terminal code' => array( 'declined_inactive', 'github_updater_installed_header_missing', false );
+		yield 'declined with unregistered status falls back' => array( 'declined_new', 'github_updater_register_declined', true );
 	}
 
 	#[DataProvider( 'register_failure_cases' )]
-	public function test_register_failures_record_closed_status_codes_without_secrets( string $mode, string $expected_code ): void {
-		$registrar = new class( $mode ) {
-			public function __construct( private string $mode ) {}
+	public function test_register_failures_record_closed_status_codes_without_secrets( string $mode, string $expected_code, bool $can_recover ): void {
+		$state     = (object) array(
+			'refresh_calls' => 0,
+			'succeed'       => false,
+		);
+		$active    = $this->native_status();
+		$registrar = new class( $mode, $state, $active ) {
+			/** @param array<string, mixed> $active */
+			public function __construct( private string $mode, private \stdClass $state, private array $active ) {}
 
 			public function plugin( mixed ...$arguments ): mixed {
 				unset( $arguments );
@@ -530,33 +537,38 @@ final class NativeTargetsTest extends TestCase {
 					'null_updater' => null,
 					'registrar_logic' => throw new \LogicException( 'bad args ghp_secret1234567890' ),
 					'registrar_runtime' => throw new \RuntimeException( 'boom github_pat_secret123' ),
-					default => new class( $this->mode ) {
-						public function __construct( private string $mode ) {}
+					default => new class( $this->mode, $this->state, $this->active ) {
+						/** @param array<string, mixed> $active */
+						public function __construct( private string $mode, private \stdClass $state, private array $active ) {}
 
 						public function register(): bool {
-							if ( 'updater_logic' === $this->mode ) {
-								throw new \LogicException( 'invalid ghp_secret1234567890' );
+							if ( true === ( $this->state->succeed ?? false ) ) {
+								return true;
 							}
-							return false;
+							return match ( $this->mode ) {
+								'updater_logic' => throw new \LogicException( 'invalid ghp_secret1234567890' ),
+								'updater_runtime' => throw new \RuntimeException( 'transient ghp_secret1234567890' ),
+								default => false,
+							};
+						}
+
+						public function refresh(): bool {
+							$this->state->refresh_calls = ( is_int( $this->state->refresh_calls ?? null ) ? $this->state->refresh_calls : 0 ) + 1;
+							return true;
 						}
 
 						/** @return array<string, mixed> */
 						public function status(): array {
-							return 'declined_inactive' === $this->mode
-								? array(
-									'state'                => 'inactive',
-									'declaration_accepted' => false,
-									'hooks_registered'     => false,
-									'code'                 => 'installed_header_missing',
-									'native'               => null,
-								)
-								: array(
-									'state'                => 'new',
-									'declaration_accepted' => false,
-									'hooks_registered'     => false,
-									'code'                 => 'target_unregistered',
-									'native'               => null,
-								);
+							if ( true === ( $this->state->succeed ?? false ) ) {
+								return $this->active;
+							}
+							return array(
+								'state'                => 'declined_inactive' === $this->mode ? 'inactive' : 'new',
+								'declaration_accepted' => false,
+								'hooks_registered'     => false,
+								'code'                 => 'declined_inactive' === $this->mode ? 'installed_header_missing' : 'target_unregistered',
+								'native'               => null,
+							);
 						}
 					},
 				};
@@ -564,9 +576,19 @@ final class NativeTargetsTest extends TestCase {
 		};
 		$target    = $this->target( null, $registrar );
 		self::assertFalse( $target->register() );
+		self::assertFalse( $target->refresh() );
+		self::assertSame( 0, $state->refresh_calls );
 		$status = $target->status();
 		self::assertFalse( $status->active );
 		self::assertSame( $expected_code, $status->failure_code );
+		if ( $can_recover ) {
+			$state->succeed = true;
+			self::assertTrue( $target->register() );
+			self::assertTrue( $target->status()->active );
+			self::assertSame( '', $target->status()->failure_code );
+			self::assertTrue( $target->refresh() );
+			self::assertSame( 1, $state->refresh_calls );
+		}
 	}
 
 	/** @return iterable<string, array{?string, bool, string}> */
@@ -584,9 +606,7 @@ final class NativeTargetsTest extends TestCase {
 		if ( 'missing' === $mode ) {
 			( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $this->native_handle( array() ) );
 		} elseif ( null !== $mode ) {
-			$inner  = $this->native_handle( array() );
-			$status = is_callable( array( $inner, 'status' ) ) ? $inner->status() : array();
-			$handle = new class( is_array( $status ) ? $status : array(), $mode ) {
+			$handle = new class( $this->native_status(), $mode ) {
 				public bool $succeed = false;
 
 				/** @param array<string, mixed> $status */
@@ -625,12 +645,47 @@ final class NativeTargetsTest extends TestCase {
 		}
 	}
 
+	/** @return iterable<string, array{?int, ?int, string, string}> */
+	public static function refresh_broker_check_recovery_cases(): iterable {
+		yield 'unchanged last_check keeps declined failure' => array( 1_700_000_000, 1_700_000_000, 'declined', 'github_updater_refresh_declined' );
+		yield 'regressed last_check keeps runtime failure' => array( 1_700_000_000, 1_699_999_999, 'runtime', 'github_updater_refresh_failed' );
+		yield 'advanced last_check clears declined failure' => array( 1_700_000_000, 1_700_000_060, 'declined', '' );
+		yield 'still null last_check keeps runtime failure' => array( null, null, 'runtime', 'github_updater_refresh_failed' );
+		yield 'newly set last_check clears runtime failure' => array( null, 1_700_000_060, 'runtime', '' );
+	}
+
+	#[DataProvider( 'refresh_broker_check_recovery_cases' )]
+	public function test_refresh_failure_clears_only_after_newer_healthy_broker_check( ?int $before_check, ?int $after_check, string $mode, string $expected_code ): void {
+		$handle = new class( $this->native_status( array( 'last_check' => $before_check ) ), $mode ) {
+			/** @param array<string, mixed> $status */
+			public function __construct( public array $status, private string $mode ) {}
+
+			/** @return array<string, mixed> */
+			public function status(): array {
+				return $this->status;
+			}
+
+			public function refresh(): bool {
+				return 'runtime' === $this->mode ? throw new \RuntimeException( 'boom' ) : false;
+			}
+		};
+		$target = $this->target( null );
+		( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $handle );
+
+		self::assertFalse( $target->refresh() );
+		$handle->status = $this->native_status( array( 'last_check' => $after_check ) );
+		$status         = $target->status();
+		self::assertTrue( $status->active );
+		self::assertSame( $expected_code, $status->failure_code );
+	}
+
 	/** @return iterable<string, array{mixed, bool, ?int, string}> */
 	public static function status_next_check_and_screening_cases(): iterable {
 		yield 'positive next_check forwarded' => array( array( 'next_check' => 1_700_043_200 ), true, 1_700_043_200, '' );
 		yield 'null next_check accepted' => array( array( 'next_check' => null ), true, null, '' );
 		yield 'zero next_check fails closed' => array( array( 'next_check' => 0 ), false, null, 'github_updater_status_unavailable' );
 		yield 'negative next_check fails closed' => array( array( 'next_check' => -5 ), false, null, 'github_updater_status_unavailable' );
+		yield 'float next_check fails closed' => array( array( 'next_check' => 1_700_043_200.5 ), false, null, 'github_updater_status_unavailable' );
 		yield 'string next_check fails closed' => array( array( 'next_check' => 'soon' ), false, null, 'github_updater_status_unavailable' );
 		yield 'secret active failure code dropped' => array( array( 'failure_code' => 'github_pat_secret1234567890abcdef' ), true, null, 'github_updater_failure_unknown' );
 	}
@@ -682,11 +737,42 @@ final class NativeTargetsTest extends TestCase {
 		self::assertSame( 'github_updater_status_unavailable', $screened->failure_code );
 	}
 
+	/**
+	 * @param array<string, mixed> $patch
+	 * @return array<string, mixed>
+	 */
+	private function native_status( array $patch = array(), ?string $missing_key = null ): array {
+		$outer           = array(
+			'state'                => 'active',
+			'declaration_accepted' => true,
+			'hooks_registered'     => true,
+			'code'                 => 'target_active',
+			'native'               => array(
+				'candidate_header_version'  => '1.2.0',
+				'candidate_tag'             => 'v1.2.0',
+				'candidate_validation_code' => 'archive_identity_verified',
+				'candidate_version'         => '1.2.0',
+				'failure_code'              => null,
+				'installed_version'         => '1.0.0',
+				'last_check'                => 1_700_000_000,
+				'last_native_outcome'       => null,
+				'offered_release_identity'  => 'provider-release-42',
+				'offered_version'           => '1.2.0',
+				'relationship'              => 'newer',
+			),
+		);
+		$outer['native'] = array_replace( $outer['native'], $patch );
+		if ( null !== $missing_key ) {
+			unset( $outer['native'][ $missing_key ] );
+		}
+		return $outer;
+	}
+
 	/** @param array<string, mixed> $patch */
 	private function native_handle( array $patch, ?string $missing_key = null ): object {
-		return new class( $patch, $missing_key ) {
-			/** @param array<string, mixed> $patch */
-			public function __construct( private array $patch, private ?string $missing_key ) {
+		return new class( $this->native_status( $patch, $missing_key ) ) {
+			/** @param array<string, mixed> $status */
+			public function __construct( private array $status ) {
 			}
 
 			public function register(): bool {
@@ -695,30 +781,7 @@ final class NativeTargetsTest extends TestCase {
 
 			/** @return array<string, mixed> */
 			public function status(): array {
-				$outer           = array(
-					'state'                => 'active',
-					'declaration_accepted' => true,
-					'hooks_registered'     => true,
-					'code'                 => 'target_active',
-					'native'               => array(
-						'candidate_header_version'  => '1.2.0',
-						'candidate_tag'             => 'v1.2.0',
-						'candidate_validation_code' => 'archive_identity_verified',
-						'candidate_version'         => '1.2.0',
-						'failure_code'              => null,
-						'installed_version'         => '1.0.0',
-						'last_check'                => 1_700_000_000,
-						'last_native_outcome'       => null,
-						'offered_release_identity'  => 'provider-release-42',
-						'offered_version'           => '1.2.0',
-						'relationship'              => 'newer',
-					),
-				);
-				$outer['native'] = array_replace( $outer['native'], $this->patch );
-				if ( null !== $this->missing_key ) {
-					unset( $outer['native'][ $this->missing_key ] );
-				}
-				return $outer;
+				return $this->status;
 			}
 		};
 	}

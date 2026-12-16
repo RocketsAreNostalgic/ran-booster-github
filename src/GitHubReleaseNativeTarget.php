@@ -28,6 +28,8 @@ final class GitHubReleaseNativeTarget implements RepositoryReleaseNativeTarget {
 
 	private ?string $last_failure_code = null;
 
+	private ?int $failure_last_check = null;
+
 	/** @var (Closure(): string)|null */
 	private ?Closure $access_token;
 
@@ -62,7 +64,8 @@ final class GitHubReleaseNativeTarget implements RepositoryReleaseNativeTarget {
 	}
 
 	public function register(): bool {
-		$this->last_failure_code = null;
+		$this->last_failure_code  = null;
+		$this->failure_last_check = null;
 
 		try {
 			if ( null === $this->updater ) {
@@ -85,13 +88,12 @@ final class GitHubReleaseNativeTarget implements RepositoryReleaseNativeTarget {
 					$arguments[] = ( $this->maximum_artifact_bytes )();
 				}
 				$updater = $factory( ...$arguments );
-				if ( ! is_object( $updater ) ) {
+				if ( ! is_object( $updater ) || ! is_callable( array( $updater, 'register' ) ) ) {
 					$this->last_failure_code = 'github_updater_registrar_incompatible';
 					return false;
 				}
 				$this->updater = $updater;
-			}
-			if ( ! is_callable( array( $this->updater, 'register' ) ) ) {
+			} elseif ( ! is_callable( array( $this->updater, 'register' ) ) ) {
 				$this->last_failure_code = 'github_updater_registrar_incompatible';
 				return false;
 			}
@@ -146,10 +148,19 @@ final class GitHubReleaseNativeTarget implements RepositoryReleaseNativeTarget {
 			$status->failure_code,
 			$status->active ? 'github_updater_failure_unknown' : 'github_updater_status_unavailable'
 		);
-		$failure_code            = '' !== $screened_broker_failure
+		if ( null !== $this->last_failure_code
+			&& str_starts_with( $this->last_failure_code, 'github_updater_refresh_' )
+			&& $status->active
+			&& '' === $screened_broker_failure
+			&& null !== $status->last_check
+			&& ( null === $this->failure_last_check || $status->last_check > $this->failure_last_check ) ) {
+			$this->last_failure_code  = null;
+			$this->failure_last_check = null;
+		}
+		$failure_code = '' !== $screened_broker_failure
 			? $screened_broker_failure
 			: ( $this->last_failure_code ?? '' );
-		$active                  = $status->active && 'github_updater_register_declined' !== $this->last_failure_code;
+		$active       = $status->active && 'github_updater_register_declined' !== $this->last_failure_code;
 		if ( ! $active ) {
 			return $status->active || $failure_code !== $status->failure_code
 				? new RepositoryReleaseNativeTargetStatus( false, failure_code: $failure_code )
@@ -176,30 +187,59 @@ final class GitHubReleaseNativeTarget implements RepositoryReleaseNativeTarget {
 	}
 
 	public function refresh(): bool {
+		if ( $this->has_register_failure() ) {
+			return false;
+		}
 		if ( null === $this->updater ) {
-			$this->last_failure_code = 'github_updater_not_registered';
+			$this->last_failure_code  = 'github_updater_not_registered';
+			$this->failure_last_check = null;
 			return false;
 		}
 		if ( ! is_callable( array( $this->updater, 'refresh' ) ) ) {
-			$this->last_failure_code = 'github_updater_refresh_unavailable';
-			return false;
+			return $this->record_refresh_failure( 'github_updater_refresh_unavailable' );
 		}
 
 		try {
 			if ( true !== $this->updater->refresh() ) {
-				$this->last_failure_code = 'github_updater_refresh_declined';
-				return false;
+				return $this->record_refresh_failure( 'github_updater_refresh_declined' );
 			}
-			$this->last_failure_code = null;
+			$this->last_failure_code  = null;
+			$this->failure_last_check = null;
 
 			return true;
 		} catch ( LogicException ) {
-			$this->last_failure_code = 'github_updater_refresh_incompatible';
-			return false;
+			return $this->record_refresh_failure( 'github_updater_refresh_incompatible' );
 		} catch ( \Throwable ) {
-			$this->last_failure_code = 'github_updater_refresh_failed';
-			return false;
+			return $this->record_refresh_failure( 'github_updater_refresh_failed' );
 		}
+	}
+
+	private function has_register_failure(): bool {
+		return 'github_updater_register_declined' === $this->last_failure_code
+			|| ( null !== $this->last_failure_code && in_array( $this->last_failure_code, self::TERMINAL_REGISTER_FAILURES, true ) );
+	}
+
+	private function record_refresh_failure( string $code ): bool {
+		$this->last_failure_code  = $code;
+		$this->failure_last_check = $this->current_broker_last_check();
+		return false;
+	}
+
+	private function current_broker_last_check(): ?int {
+		if ( null === $this->updater || ! is_callable( array( $this->updater, 'status' ) ) ) {
+			return null;
+		}
+		try {
+			$outer = $this->updater->status();
+		} catch ( \Throwable ) {
+			return null;
+		}
+		if ( ! is_array( $outer ) || 'active' !== ( $outer['state'] ?? null ) || ! is_array( $outer['native'] ?? null ) ) {
+			return null;
+		}
+		$last_check = $outer['native']['last_check'] ?? null;
+
+		return is_int( $last_check ) && 0 < $last_check ? $last_check : null;
 	}
 
 	/**
