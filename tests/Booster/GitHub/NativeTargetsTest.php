@@ -277,12 +277,50 @@ final class NativeTargetsTest extends TestCase {
 
 	/** @return iterable<string, array{string, string}> */
 	public static function rejected_candidate_validation_codes(): iterable {
-		yield 'digest missing' => array( 'digest_missing', 'digest_missing' );
-		yield 'unknown code stays generic incompatible' => array( 'future_validation_code', 'github_updater_release_incompatible' );
+		foreach ( array(
+			'archive_version_mismatch'                   => 'release_version_mismatch',
+			'archive_header_missing'                     => 'package_header_missing',
+			'archive_header_duplicate'                   => 'package_header_ambiguous',
+			'archive_metadata_identity_mismatch'         => 'package_header_invalid',
+			'archive_unreadable'                         => 'package_archive_unreadable',
+			'archive_entry_unreadable'                   => 'package_archive_entry_unreadable',
+			'archive_header_unreadable'                  => 'package_archive_header_unreadable',
+			'archive_encrypted'                          => 'package_archive_encrypted',
+			'archive_zip_extension_unavailable'          => 'package_zip_extension_unavailable',
+			'archive_size_limit'                         => 'package_archive_too_large',
+			'archive_path_unsafe'                        => 'package_archive_path_unsafe',
+			'archive_file_identity_mismatch'             => 'package_archive_identity_mismatch',
+			'archive_target_policy_invalid'              => 'package_archive_policy_invalid',
+			'archive_changed_before_extraction'          => 'package_archive_changed',
+			'archive_path_duplicate'                     => 'package_archive_path_duplicate',
+			'archive_root_mismatch'                      => 'package_archive_root_invalid',
+			'archive_root_not_single'                    => 'package_archive_root_invalid',
+			'archive_empty'                              => 'package_archive_root_invalid',
+			'archive_entry_limit'                        => 'package_archive_entry_limit',
+			'archive_update_uri_mismatch'                => 'package_update_uri_invalid',
+			'archive_php_requirement_incompatible'       => 'archive_php_requirement_incompatible',
+			'archive_wordpress_requirement_incompatible' => 'archive_wordpress_requirement_incompatible',
+			'digest_missing'                             => 'digest_missing',
+			'download_digest_mismatch'                   => 'download_digest_mismatch',
+			'download_size_mismatch'                     => 'download_size_mismatch',
+			'candidate_not_newer'                        => 'github_updater_release_incompatible',
+			'candidate_admission_rejected'               => 'github_updater_candidate_admission_rejected',
+			'candidate_descriptor_mismatch'              => 'github_updater_candidate_descriptor_mismatch',
+			'candidate_inspection_failed'                => 'github_updater_candidate_inspection_failed',
+			'candidate_invalid'                          => 'github_updater_candidate_invalid',
+			'candidate_list_invalid'                     => 'github_updater_candidate_list_invalid',
+			'candidate_validation_failed'                => 'github_updater_candidate_validation_failed',
+			'release_list_failed'                        => 'github_updater_release_list_failed',
+			'future_validation_code'                     => 'github_updater_candidate_unknown',
+			'archive_future_reason'                      => 'github_updater_candidate_unknown',
+			'ghp_1234567890abcdef1234567890abcdef'       => 'github_updater_candidate_unknown',
+		) as $validation_code => $expected_code ) {
+			yield $validation_code => array( $validation_code, $expected_code );
+		}
 	}
 
 	#[DataProvider( 'rejected_candidate_validation_codes' )]
-	public function test_candidate_validation_maps_digest_missing_without_collapsing_to_generic_incompatible( string $validation_code, string $expected_code ): void {
+	public function test_candidate_validation_maps_each_known_code_and_uses_distinct_unknown_default( string $validation_code, string $expected_code ): void {
 		$target = $this->target( null );
 		( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue(
 			$target,
@@ -395,10 +433,11 @@ final class NativeTargetsTest extends TestCase {
 		self::assertFalse( $target->register() );
 		self::assertSame( 1, $registrar->calls );
 		self::assertSame( 2, $declined->calls );
+		self::assertSame( 'github_updater_register_declined', $target->status()->failure_code );
 
 		$throwing = new class() {
 			public function register(): bool {
-				throw new \RuntimeException( 'declaration failed' );
+				throw new \RuntimeException( 'declaration failed Authorization: Bearer ghp_secret123' );
 			}
 		};
 		$target   = $this->target(
@@ -416,6 +455,7 @@ final class NativeTargetsTest extends TestCase {
 		);
 
 		self::assertFalse( $target->register() );
+		self::assertSame( 'github_updater_register_failed', $target->status()->failure_code );
 	}
 
 	public function test_registered_neutral_updater_fails_closed_on_malformed_status(): void {
@@ -454,7 +494,9 @@ final class NativeTargetsTest extends TestCase {
 	}
 
 	public function test_registration_rejects_missing_registrar_and_updater_methods(): void {
-		self::assertFalse( $this->target( null )->register() );
+		$missing_registrar = $this->target( null );
+		self::assertFalse( $missing_registrar->register() );
+		self::assertSame( 'github_updater_registrar_incompatible', $missing_registrar->status()->failure_code );
 		$registrar = new class() {
 			public function plugin( mixed ...$arguments ): object {
 				TestCase::assertCount( 7, $arguments );
@@ -464,6 +506,180 @@ final class NativeTargetsTest extends TestCase {
 		$target    = $this->target( null, $registrar );
 		self::assertFalse( $target->register() );
 		self::assertFalse( $target->register() );
+		self::assertSame( 'github_updater_registrar_incompatible', $target->status()->failure_code );
+	}
+
+	/** @return iterable<string, array{string, string}> */
+	public static function register_failure_cases(): iterable {
+		yield 'registrar returns null' => array( 'null_updater', 'github_updater_registrar_incompatible' );
+		yield 'registrar throws logic exception' => array( 'registrar_logic', 'github_updater_register_incompatible' );
+		yield 'registrar throws runtime exception' => array( 'registrar_runtime', 'github_updater_register_failed' );
+		yield 'updater register throws logic exception' => array( 'updater_logic', 'github_updater_register_incompatible' );
+		yield 'declined with broker terminal code' => array( 'declined_inactive', 'github_updater_installed_header_missing' );
+		yield 'declined with unregistered status falls back' => array( 'declined_new', 'github_updater_register_declined' );
+	}
+
+	#[DataProvider( 'register_failure_cases' )]
+	public function test_register_failures_record_closed_status_codes_without_secrets( string $mode, string $expected_code ): void {
+		$registrar = new class( $mode ) {
+			public function __construct( private string $mode ) {}
+
+			public function plugin( mixed ...$arguments ): mixed {
+				unset( $arguments );
+				return match ( $this->mode ) {
+					'null_updater' => null,
+					'registrar_logic' => throw new \LogicException( 'bad args ghp_secret1234567890' ),
+					'registrar_runtime' => throw new \RuntimeException( 'boom github_pat_secret123' ),
+					default => new class( $this->mode ) {
+						public function __construct( private string $mode ) {}
+
+						public function register(): bool {
+							if ( 'updater_logic' === $this->mode ) {
+								throw new \LogicException( 'invalid ghp_secret1234567890' );
+							}
+							return false;
+						}
+
+						/** @return array<string, mixed> */
+						public function status(): array {
+							return 'declined_inactive' === $this->mode
+								? array(
+									'state'                => 'inactive',
+									'declaration_accepted' => false,
+									'hooks_registered'     => false,
+									'code'                 => 'installed_header_missing',
+									'native'               => null,
+								)
+								: array(
+									'state'                => 'new',
+									'declaration_accepted' => false,
+									'hooks_registered'     => false,
+									'code'                 => 'target_unregistered',
+									'native'               => null,
+								);
+						}
+					},
+				};
+			}
+		};
+		$target    = $this->target( null, $registrar );
+		self::assertFalse( $target->register() );
+		$status = $target->status();
+		self::assertFalse( $status->active );
+		self::assertSame( $expected_code, $status->failure_code );
+	}
+
+	/** @return iterable<string, array{?string, bool, string}> */
+	public static function refresh_failure_cases(): iterable {
+		yield 'unregistered target' => array( null, false, 'github_updater_not_registered' );
+		yield 'missing refresh method' => array( 'missing', true, 'github_updater_refresh_unavailable' );
+		yield 'declined refresh' => array( 'declined', true, 'github_updater_refresh_declined' );
+		yield 'logic exception on refresh' => array( 'logic', true, 'github_updater_refresh_incompatible' );
+		yield 'runtime exception on refresh' => array( 'runtime', true, 'github_updater_refresh_failed' );
+	}
+
+	#[DataProvider( 'refresh_failure_cases' )]
+	public function test_refresh_failures_surface_closed_codes_and_clear_on_recovery( ?string $mode, bool $expected_active, string $expected_code ): void {
+		$target = $this->target( null );
+		if ( 'missing' === $mode ) {
+			( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $this->native_handle( array() ) );
+		} elseif ( null !== $mode ) {
+			$inner  = $this->native_handle( array() );
+			$status = is_callable( array( $inner, 'status' ) ) ? $inner->status() : array();
+			$handle = new class( is_array( $status ) ? $status : array(), $mode ) {
+				public bool $succeed = false;
+
+				/** @param array<string, mixed> $status */
+				public function __construct( private array $status, private string $mode ) {}
+
+				/** @return array<string, mixed> */
+				public function status(): array {
+					return $this->status;
+				}
+
+				public function refresh(): bool {
+					if ( $this->succeed ) {
+						return true;
+					}
+					if ( 'logic' === $this->mode ) {
+						throw new \LogicException( 'bad state ghp_secret1234567890' );
+					}
+					if ( 'runtime' === $this->mode ) {
+						throw new \RuntimeException( 'boom Authorization: Bearer secret' );
+					}
+					return false;
+				}
+			};
+			( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $handle );
+		}
+
+		self::assertFalse( $target->refresh() );
+		$status = $target->status();
+		self::assertSame( $expected_active, $status->active );
+		self::assertSame( $expected_code, $status->failure_code );
+
+		if ( isset( $handle ) ) {
+			$handle->succeed = true;
+			self::assertTrue( $target->refresh() );
+			self::assertSame( '', $target->status()->failure_code );
+		}
+	}
+
+	/** @return iterable<string, array{mixed, bool, ?int, string}> */
+	public static function status_next_check_and_screening_cases(): iterable {
+		yield 'positive next_check forwarded' => array( array( 'next_check' => 1_700_043_200 ), true, 1_700_043_200, '' );
+		yield 'null next_check accepted' => array( array( 'next_check' => null ), true, null, '' );
+		yield 'zero next_check fails closed' => array( array( 'next_check' => 0 ), false, null, 'github_updater_status_unavailable' );
+		yield 'negative next_check fails closed' => array( array( 'next_check' => -5 ), false, null, 'github_updater_status_unavailable' );
+		yield 'string next_check fails closed' => array( array( 'next_check' => 'soon' ), false, null, 'github_updater_status_unavailable' );
+		yield 'secret active failure code dropped' => array( array( 'failure_code' => 'github_pat_secret1234567890abcdef' ), true, null, 'github_updater_failure_unknown' );
+	}
+
+	/** @param array<string, mixed> $patch */
+	#[DataProvider( 'status_next_check_and_screening_cases' )]
+	public function test_status_forwards_valid_next_check_and_drops_unsafe_failure_codes( array $patch, bool $expected_active, ?int $expected_next_check, string $expected_failure ): void {
+		$target = $this->target( null );
+		( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue( $target, $this->native_handle( $patch ) );
+
+		$status = $target->status();
+		self::assertSame( $expected_active, $status->active );
+		self::assertSame( $expected_next_check, $status->next_check );
+		self::assertSame( $expected_failure, $status->failure_code );
+	}
+
+	public function test_status_distinguishes_logic_exception_and_drops_secret_inactive_code(): void {
+		$target = $this->target( null );
+		( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue(
+			$target,
+			new class() {
+				/** @return array<string, mixed> */
+				public function status(): array {
+					throw new \LogicException( 'contract drift ghp_secret1234567890' );
+				}
+			}
+		);
+		$logic_status = $target->status();
+		self::assertFalse( $logic_status->active );
+		self::assertSame( 'github_updater_status_incompatible', $logic_status->failure_code );
+
+		( new \ReflectionProperty( GitHubReleaseNativeTarget::class, 'updater' ) )->setValue(
+			$target,
+			new class() {
+				/** @return array<string, mixed> */
+				public function status(): array {
+					return array(
+						'state'                => 'inactive',
+						'declaration_accepted' => false,
+						'hooks_registered'     => false,
+						'code'                 => 'ghp_1234567890abcdef1234567890',
+						'native'               => null,
+					);
+				}
+			}
+		);
+		$screened = $target->status();
+		self::assertFalse( $screened->active );
+		self::assertSame( 'github_updater_status_unavailable', $screened->failure_code );
 	}
 
 	/** @param array<string, mixed> $patch */

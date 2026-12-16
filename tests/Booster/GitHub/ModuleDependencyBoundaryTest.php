@@ -27,6 +27,7 @@ final class ModuleDependencyBoundaryTest extends TestCase {
 
 	private const ALLOWED_IMPORTS = array(
 		'RAN\Extension\ExtensionMetadata',
+		'RAN\UpdaterSupport\V1\FailureText',
 		'RAN\UpdaterSupport\V1\RepositoryRelativePath',
 		'RAN\RepositoryProvider\Admin\CredentialFieldMetadata',
 		'RAN\RepositoryProvider\Admin\CredentialKindMetadata',
