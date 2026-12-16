@@ -28,9 +28,10 @@ status is invented.
 Tests run the public provider through the locked updater with GitHub HTTP 429,
 401/403/404, HTTP 500 and WordPress transport-error fixtures. Separate public
 source-envelope tests cover all published failure codes and malformed shapes.
-Null retries, oversized delays and the listing-inapplicable `invalid_release`,
-`package_incompatible`, `release_changed` and `cleanup_failed` codes are defensive
-provider-boundary cases, not native listing results from the locked updater.
-Its bootstrap rejects null retries and those four listing codes; its runtime
+Null `retry_after` on `rate_limited` is a valid native listing result from the
+locked updater when GitHub supplies no bounded retry delay; oversized delays and
+the listing-inapplicable `invalid_release`, `package_incompatible`,
+`release_changed` and `cleanup_failed` codes remain defensive provider-boundary
+cases. Its bootstrap rejects those four listing codes, and its runtime
 normalises oversized delays to `operation_failed`. These fixtures do not prove
 native outcomes the producer cannot publish. Skipped-release reporting remains separate.

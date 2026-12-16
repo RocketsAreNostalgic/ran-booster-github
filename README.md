@@ -36,7 +36,7 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 | Outer Provider API | Exactly `16`; not compatible with API 15 or earlier |
 | Webhook lifecycle capability | Stateless `RepositoryWebhookLifecycle` (`repository-webhook-management/4`) |
 | Shared repository paths | `ran/updater-support ^1.0.0-beta.12`, locked beta.13 |
-| Release updater | `ran/wp-release-updater ^1.0.0-beta.29`, locked beta.29 / runtime protocol 12 |
+| Release updater | `ran/wp-release-updater ^1.0.0-beta.29`, locked beta.31 / runtime protocol 12 |
 
 The package version, `V1` PHP namespace, outer Provider API and updater runtime
 protocol are separate contracts.
@@ -54,9 +54,12 @@ target status delegates to Core's
 `RepositoryReleaseNativeTargetStatus::from_broker_status()` factory (available
 from certified Core `7a203ed0` / `beta.55`, not earlier `beta.51`–`beta.53` hosts) and
 requires the full 11-field broker status payload, including nullable/array
-`last_native_outcome`, without consuming the outcome. The package lock's
-protocol-12 qualification does not mean the certified host or Example consumer
-resolves that runtime; each retains its own locked dependency composition.
+`last_native_outcome`, without consuming the outcome; optional positive integer
+`next_check` timestamps are forwarded when provided, and registration, refresh,
+and status failures are retained as screened closed `github_updater_*` codes. The
+package lock's protocol-12 qualification does not mean the certified host or
+Example consumer resolves that runtime; each retains its own locked dependency
+composition.
 
 **Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 16 / v4 contract definitions against Core (`7a203ed0`, `beta.55` Strategy X certification), as identified in [the contribution guide](CONTRIBUTING.md). Earlier API 15 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
 
