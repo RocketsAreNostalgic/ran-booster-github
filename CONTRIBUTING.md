@@ -47,6 +47,10 @@ composer install
 composer check
 ```
 
+On a Mac, run `brew install bash gnu-sed` before the next step, and put both ahead of the
+built-in ones in your `PATH`. With the Mac's own Bash, `composer check:host` can pass
+without running every check.
+
 Then test against Booster. Use a separate copy, at the exact commit named in the
 `host-contract` job in [CI](.github/workflows/ci.yml):
 
