@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.0-beta.38](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.37...v1.0.0-beta.38) (2026-12-16)
+
+
+### Bug Fixes
+
+* **releases:** restore beta.29 floor and native failure transitions ([220902f](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/220902f379aaa3ea91353bab71b92fde1af271ab))
+* **releases:** surface native target failures on beta.31 ([5b18338](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/5b18338b438897a653f74a96b749169d50aa1ba1))
+* **releases:** surface native target failures on beta.31 ([#189](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/189)) ([dcb9bd5](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/dcb9bd53e17b35b694d12235e594456745dafa69))
+
 ## [1.0.0-beta.37](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.36...v1.0.0-beta.37) (2026-12-14)
 
 
