@@ -114,22 +114,14 @@ final class SensitiveParameterGuardTest extends TestCase {
 			}
 		}
 
-		// archive_authorizer with an active operation guard must not capture plaintext authorization in closure state.
-		$registrar = new class() {
-			public function with_operation_guard( callable $guard ): object {
-				unset( $guard );
-				return $this;
-			}
-		};
-		$provider  = GitHubProvider::create(
+		// release_download_authorizer with an active operation guard must not capture plaintext authorization in closure state.
+		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub( array( 'profile-1' => $canary ) ),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$registrar,
-			null,
 			static fn (): bool => true
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
-		$authorizer_method = new ReflectionMethod( GitHubProvider::class, 'archive_authorizer' );
+		$authorizer_method = new ReflectionMethod( GitHubProvider::class, 'release_download_authorizer' );
 		$authorizer        = $authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '101', true, 'profile-1' ) );
 		self::assertInstanceOf( \Closure::class, $authorizer );
 		$captured = ( new ReflectionFunction( $authorizer ) )->getStaticVariables();

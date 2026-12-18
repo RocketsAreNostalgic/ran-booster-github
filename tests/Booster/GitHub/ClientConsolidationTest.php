@@ -198,8 +198,7 @@ final class ClientConsolidationTest extends TestCase {
 		);
 		$provider      = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		$credential_policy = new CredentialPolicy();

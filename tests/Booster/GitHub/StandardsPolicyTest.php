@@ -158,9 +158,6 @@ FIXTURE;
 	public function test_narrowed_real_fixtures_reject_adjacent_declarations_and_json(): void {
 		foreach ( array(
 			array( 'tests/analysis-coverage.php', 'WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound', "\$unrelated_future_binding = true;\n" ),
-			array( 'tests/Support/NeutralReleaseUpdaterWordPressFunctions.php', 'WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid', "function ran_booster_github_provider_unrelatedFutureFunction(): void {}\n" ),
-			array( 'tests/Booster/GitHub/PublicReleaseResultMappingTest.php', 'Generic.Files.OneObjectStructurePerFile.MultipleFound', "class ExtraQualityProbe {}\n" ),
-			array( 'tests/Booster/GitHub/ReleaseArtifactClaimLifetimeTest.php', 'Generic.Files.OneObjectStructurePerFile.MultipleFound', "class ExtraQualityProbe {}\n" ),
 			array( 'tests/Booster/GitHub/SensitiveParameterGuardTest.php', 'WordPress.WP.AlternativeFunctions.json_encode_json_encode', "json_encode( array() );\n" ),
 		) as list( $path, $diagnostic, $probe ) ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the actual narrowed fixture bytes without executing them.

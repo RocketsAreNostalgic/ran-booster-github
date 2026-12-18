@@ -33,7 +33,7 @@ use ReflectionMethod;
 final class VendorConformanceTest extends TestCase {
 
 	public function test_implementation_parameters_preserve_named_arguments_from_core_contracts(): void {
-		foreach ( array( GitHubProvider::class, \RAN\BoosterGitHubProvider\V1\WebhookPolicy::class, \RAN\BoosterGitHubProvider\V1\CredentialPolicy::class, \RAN\BoosterGitHubProvider\V1\GitHubReleaseArtifact::class, GitHubWebhookNormalizer::class, \RAN\BoosterGitHubProvider\V1\GitHubReleaseNativeTarget::class, \RAN\BoosterGitHubProvider\V1\Diagnostics::class ) as $class_name ) {
+		foreach ( array( GitHubProvider::class, \RAN\BoosterGitHubProvider\V1\WebhookPolicy::class, \RAN\BoosterGitHubProvider\V1\CredentialPolicy::class, GitHubWebhookNormalizer::class, \RAN\BoosterGitHubProvider\V1\Diagnostics::class ) as $class_name ) {
 			$class = new ReflectionClass( $class_name );
 			foreach ( $class->getInterfaces() as $interface ) {
 				foreach ( $interface->getMethods() as $method ) {
@@ -56,24 +56,19 @@ final class VendorConformanceTest extends TestCase {
 			->getConstructor()?->getParameters()[0] ?? null;
 
 		self::assertNotNull( $browser_parameter );
-		self::assertCount( 7, $provider_parameters );
+		self::assertCount( 4, $provider_parameters );
 		self::assertNotNull( $webhook_parameter );
 		self::assertSame( ProviderCredentialStore::class, (string) $browser_parameter->getType() );
 		self::assertSame( ProviderCredentialStore::class, (string) $provider_parameters[0]->getType() );
 		self::assertSame( AuthenticatedWebhookDeliveryEvidenceReader::class, (string) $provider_parameters[1]->getType() );
-		self::assertSame( 'object', (string) $provider_parameters[2]->getType() );
+		self::assertSame( 'operation_guard', $provider_parameters[2]->getName() );
+		self::assertSame( '?callable', (string) $provider_parameters[2]->getType() );
+		self::assertTrue( $provider_parameters[2]->isOptional() );
+		self::assertNull( $provider_parameters[2]->getDefaultValue() );
+		self::assertSame( 'maximum_artifact_bytes', $provider_parameters[3]->getName() );
 		self::assertSame( '?callable', (string) $provider_parameters[3]->getType() );
 		self::assertTrue( $provider_parameters[3]->isOptional() );
 		self::assertNull( $provider_parameters[3]->getDefaultValue() );
-		foreach ( array(
-			4 => 'operation_guard',
-			5 => 'native_mutation_begin',
-			6 => 'native_mutation_complete',
-		) as $index => $name ) {
-			self::assertSame( $name, $provider_parameters[ $index ]->getName() );
-			self::assertSame( '?callable', (string) $provider_parameters[ $index ]->getType() );
-			self::assertNull( $provider_parameters[ $index ]->getDefaultValue() );
-		}
 		self::assertSame( RepositoryProvider::class, (string) $composition_method->getReturnType() );
 		self::assertTrue( $composition_method->isPublic() );
 		self::assertTrue( $composition_method->isStatic() );
@@ -147,12 +142,10 @@ final class VendorConformanceTest extends TestCase {
 
 		$registry->register_with_credential_store(
 			'gh',
-			static fn ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): RepositoryProvider => GitHubProvider::create(
-				$store,
-				$evidence,
-				new \stdClass(),
-				static fn (): int => $context->maximum_artifact_bytes()
-			)
+			static function ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): RepositoryProvider {
+				unset( $context );
+				return GitHubProvider::create( $store, $evidence );
+			}
 		);
 		$registry->seal();
 

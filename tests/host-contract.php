@@ -30,18 +30,18 @@ use RAN\RepositoryProvider\RepositoryDescriptor;
 use RAN\RepositoryProvider\RepositoryLookupRequest;
 use RAN\RepositoryProvider\RepositoryProvider;
 use RAN\RepositoryProvider\RepositoryReference;
-use RAN\RepositoryProvider\RepositoryReleaseArtifact;
-use RAN\RepositoryProvider\RepositoryReleaseArtifactCustody;
-use RAN\RepositoryProvider\RepositoryReleaseCandidate;
-use RAN\RepositoryProvider\RepositoryReleaseCandidateList;
-use RAN\RepositoryProvider\RepositoryReleaseInspection;
-use RAN\RepositoryProvider\RepositoryReleaseNativeTarget;
-use RAN\RepositoryProvider\RepositoryReleaseOneShotAcquisition;
 use RAN\RepositoryProvider\RepositoryReleaseRejected;
 use RAN\RepositoryProvider\RepositoryReleaseSupport;
 use RAN\RepositoryProvider\RepositoryWebhookLifecycle;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
 use RAN\RepositoryProvider\SignedWebhookVerification;
+use RAN\RepositoryProvider\Support\ArchivePreparationFlow;
+use RAN\RepositoryProvider\Support\BoundedHttpClient;
+use RAN\RepositoryProvider\Support\OperationRefused;
+use RAN\RepositoryProvider\Support\PaginatedBrowser;
+use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
+use RAN\RepositoryProvider\Support\StandardWebhookPolicy;
+use RAN\RepositoryProvider\Support\StatelessWebhookLifecycleRunner;
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 $core_root = getenv( 'RAN_BOOSTER_CORE_PATH' );
@@ -59,13 +59,13 @@ require $core_root . '/autoload.php';
 
 $core_plugin = file_get_contents( $core_root . '/ran-booster.php' ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Exact certified source contract. Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 if ( ! is_string( $core_plugin )
-	|| 1 !== preg_match( "/define\( 'RAN_BOOSTER_PROVIDER_API_VERSION', 16 \);/", $core_plugin )
-	|| 16 !== ( new ReflectionClass( ProviderRegistry::class ) )->getConstant( 'API_VERSION' )
+	|| 1 !== preg_match( "/define\( 'RAN_BOOSTER_PROVIDER_API_VERSION', 17 \);/", $core_plugin )
+	|| 17 !== ( new ReflectionClass( ProviderRegistry::class ) )->getConstant( 'API_VERSION' )
 ) {
 	throw new RuntimeException( 'Unexpected Provider API generation.' );
 }
 if ( ! class_exists( ProviderRegistrationContext::class ) ) {
-	throw new RuntimeException( 'Provider API 16 registration context is unavailable.' );
+	throw new RuntimeException( 'Provider API 17 registration context is unavailable.' );
 }
 
 /** @return string */
@@ -149,82 +149,24 @@ $contracts = array(
 		'has_webhook_profile'           => array( array(), 'bool' ),
 	),
 	RepositoryReleaseSupport::class                   => array(
-		'expected_update_uri'          => array( array( array( 'repository', RepositoryReference::class ) ), 'string' ),
-		'release_details_url'          => array( array( array( 'repository', RepositoryReference::class ), array( 'tag', 'string' ) ), 'string' ),
-		'list_release_candidates'      => array(
+		'expected_update_uri' => array( array( array( 'repository', RepositoryReference::class ) ), 'string' ),
+		'release_details_url' => array( array( array( 'repository', RepositoryReference::class ), array( 'tag', 'string' ) ), 'string' ),
+		'list_releases'       => array(
 			array(
-				array( 'package_type', 'string' ),
 				array( 'repository', RepositoryReference::class ),
-				array( 'channel', 'string' ),
+				array( 'conditional', 'array' ),
+				array( 'asset_binding', 'bool' ),
 			),
-			RepositoryReleaseCandidateList::class,
+			'array',
 		),
-		'inspect_release'              => array(
+		'resolve_release'     => array(
 			array(
-				array( 'package_type', 'string' ),
-				array( 'repository', RepositoryReference::class ),
-				array( 'provider_release_id', 'string' ),
-				array( 'tag', 'string' ),
-				array( 'channel', 'string' ),
-			),
-			RepositoryReleaseInspection::class,
-		),
-		'acquire_release'              => array(
-			array(
-				array( 'package_type', 'string' ),
 				array( 'repository', RepositoryReference::class ),
 				array( 'provider_release_id', 'string' ),
-				array( 'tag', 'string' ),
-				array( 'expected_fingerprint', 'string' ),
-				array( 'channel', 'string' ),
+				array( 'expected_tag', '?string' ),
 			),
-			RepositoryReleaseArtifact::class,
+			'array',
 		),
-		'acquire_release_one_shot'     => array(
-			array(
-				array( 'package_type', 'string' ),
-				array( 'repository', RepositoryReference::class ),
-				array( 'provider_release_id', 'string' ),
-				array( 'tag', 'string' ),
-				array( 'channel', 'string' ),
-			),
-			RepositoryReleaseOneShotAcquisition::class,
-		),
-		'has_registered_native_target' => array(
-			array(
-				array( 'package_type', 'string' ),
-				array( 'installed_identifier', 'string' ),
-			),
-			'bool',
-		),
-		'create_native_target'         => array(
-			array(
-				array( 'package_type', 'string' ),
-				array( 'repository', RepositoryReference::class ),
-				array( 'metadata_file', 'string' ),
-				array( 'package_root', 'string' ),
-				array( 'installed_identifier', 'string' ),
-				array( 'channel', 'string' ),
-				array( 'deployment_policy', 'string' ),
-			),
-			RepositoryReleaseNativeTarget::class,
-		),
-	),
-	RepositoryReleaseArtifact::class                  => array(
-		'discard'         => array( array(), 'bool' ),
-		'handoff_to_core' => array( array(), RepositoryReleaseArtifactCustody::class ),
-		'version'         => array( array(), 'string' ),
-		'package_root'    => array( array(), 'string' ),
-		'main_file'       => array( array(), 'string' ),
-		'identifier'      => array( array( array( 'package_type', 'string' ) ), 'string' ),
-	),
-	RepositoryReleaseArtifactCustody::class           => array(
-		'inspect'      => array( array( array( 'inspection', 'callable' ) ), 'mixed' ),
-		'discard'      => array( array(), 'bool' ),
-		'resolved_ref' => array( array(), 'string' ),
-		'version'      => array( array(), 'string' ),
-		'size'         => array( array(), 'int' ),
-		'sha256'       => array( array(), 'string' ),
 	),
 	RepositoryWebhookLifecycle::class                 => array(
 		'upsert' => array(
@@ -332,34 +274,27 @@ if ( ! class_exists( ProviderFailure::class )
 
 	foreach ( array( RepositoryBrowser::class, RepositoryBranchLister::class, RepositoryReleaseSupport::class ) as $capability ) {
 		if ( ! ( new ReflectionClass( $capability ) )->isSubclassOf( ProviderCapability::class ) ) {
-			throw new RuntimeException( 'Required API 16 capability is not a ProviderCapability.' );
+			throw new RuntimeException( 'Required API 17 capability is not a ProviderCapability.' );
 		}
 	}
 
-	if ( ! class_exists( RepositoryReleaseOneShotAcquisition::class ) ) {
-		throw new RuntimeException( 'One-shot acquisition result contract is unavailable.' );
-	}
-	$one_shot_params = ( new ReflectionMethod( RepositoryReleaseOneShotAcquisition::class, '__construct' ) )->getParameters();
-	if ( 2 !== count( $one_shot_params )
-		|| 'inspection' !== $one_shot_params[0]->getName()
-		|| RepositoryReleaseInspection::class !== ran_booster_github_provider_type_name( $one_shot_params[0]->getType() )
-		|| 'artifact' !== $one_shot_params[1]->getName()
-		|| RepositoryReleaseArtifact::class !== ran_booster_github_provider_type_name( $one_shot_params[1]->getType() ) ) {
-		throw new RuntimeException( 'One-shot acquisition constructor contract is unavailable.' );
-	}
 	foreach ( array(
-		'inspection' => RepositoryReleaseInspection::class,
-		'artifact'   => RepositoryReleaseArtifact::class,
-	) as $name => $type ) {
-		$property = new ReflectionProperty( RepositoryReleaseOneShotAcquisition::class, $name );
-		if ( ! $property->isPublic() || ! $property->isReadOnly() || ran_booster_github_provider_type_name( $property->getType() ) !== $type ) {
-			throw new RuntimeException( 'One-shot acquisition result property contract is unavailable.' );
+		ArchivePreparationFlow::class,
+		BoundedHttpClient::class,
+		OperationRefused::class,
+		PaginatedBrowser::class,
+		StandardCredentialPolicy::class,
+		StandardWebhookPolicy::class,
+		StatelessWebhookLifecycleRunner::class,
+	) as $support_class ) {
+		if ( ! class_exists( $support_class ) ) {
+			throw new RuntimeException( "Required API 17 Support SDK class is unavailable: {$support_class}" );
 		}
 	}
 
 	if ( ! class_exists( RepositoryReleaseRejected::class )
 		|| 16 !== ( new ReflectionClass( RepositoryReleaseRejected::class ) )->getConstant( 'MAX_FAILURES' ) ) {
-		throw new RuntimeException( 'API 16 RepositoryReleaseRejected contract is unavailable.' );
+		throw new RuntimeException( 'API 17 RepositoryReleaseRejected contract is unavailable.' );
 	}
 	foreach ( array(
 		'for_reason'      => array( 'string', 'mixed', '?Throwable' ),
@@ -371,35 +306,11 @@ if ( ! class_exists( ProviderFailure::class )
 	) as $method_name => $param_types ) {
 		$method = new ReflectionMethod( RepositoryReleaseRejected::class, $method_name );
 		if ( ! $method->isPublic() || count( $param_types ) !== count( $method->getParameters() ) ) {
-			throw new RuntimeException( 'API 16 RepositoryReleaseRejected method contract is unavailable.' );
+			throw new RuntimeException( 'API 17 RepositoryReleaseRejected method contract is unavailable.' );
 		}
 		foreach ( $param_types as $index => $expected_type ) {
 			if ( ran_booster_github_provider_type_name( $method->getParameters()[ $index ]->getType() ) !== $expected_type ) {
-				throw new RuntimeException( 'API 16 RepositoryReleaseRejected parameter contract is unavailable.' );
-			}
-		}
-	}
-
-	foreach ( array( RepositoryReleaseCandidate::class, RepositoryReleaseInspection::class ) as $value_class ) {
-		$constructor = new ReflectionMethod( $value_class, '__construct' );
-		$parameters  = $constructor->getParameters();
-		$count       = count( $parameters );
-		if ( $count < 2 ) {
-			throw new RuntimeException( 'Release immutability constructor contract is unavailable.' );
-		}
-		foreach ( array(
-			$count - 2 => 'publication_immutable',
-			$count - 1 => 'provenance_verified',
-		) as $index => $field ) {
-			$property  = new ReflectionProperty( $value_class, $field );
-			$parameter = $parameters[ $index ];
-			if ( ! $property->isPublic()
-				|| ran_booster_github_provider_type_name( $property->getType() ) !== '?bool'
-				|| $parameter->getName() !== $field
-				|| ran_booster_github_provider_type_name( $parameter->getType() ) !== '?bool'
-				|| ! $parameter->isDefaultValueAvailable()
-				|| null !== $parameter->getDefaultValue() ) {
-				throw new RuntimeException( 'Release immutability host contract is unavailable.' );
+				throw new RuntimeException( 'API 17 RepositoryReleaseRejected parameter contract is unavailable.' );
 			}
 		}
 	}

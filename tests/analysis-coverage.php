@@ -70,10 +70,6 @@ $tool_annotations = array(
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 $found_annotations = array();
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
-$foreign_annotation = '// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedFunctionFound -- The WordPress stand-in must retain the exact global function name called by the code under test. @phpstan-ignore return.unusedType (Success-only fixture retains the locked WordPress string|false return contract.)';
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
-$foreign_count = 0;
-// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 $expected = array();
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 foreach ( new RecursiveIteratorIterator( $iterator ) as $entry ) {
@@ -94,15 +90,6 @@ foreach ( new RecursiveIteratorIterator( $iterator ) as $entry ) {
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 		foreach ( token_get_all( $source ) as $token ) {
 			if ( ! is_array( $token ) || ! in_array( $token[0], array( T_COMMENT, T_DOC_COMMENT ), true ) || ! preg_match( '/@phpstan-ignore/i', $token[1] ) ) {
-				continue;
-			}
-			if ( $foreign_annotation === $token[1] && $root . '/tests/Support/NeutralReleaseUpdaterWordPressFunctions.php' === $entry->getPathname() ) {
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
-				$line = explode( "\n", $source )[ $token[2] ];
-				if ( 'functionwp_http_validate_url(string$url):string|false{' !== preg_replace( '/\s+/', '', $line ) ) {
-					throw new RuntimeException( 'Review moved foreign fixture signature exemption.' );
-				}
-				++$foreign_count;
 				continue;
 			}
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
@@ -137,7 +124,7 @@ foreach ( new RecursiveIteratorIterator( $iterator ) as $entry ) {
 		}
 	}
 }
-if ( $development && ( array_keys( $tool_annotations ) !== $found_annotations || 1 !== $foreign_count ) ) {
+if ( $development && array_keys( $tool_annotations ) !== $found_annotations ) {
 	throw new RuntimeException( 'Review the exact locked-tool analysis exemption inventory.' );
 }
 if ( array() === $expected ) {

@@ -21,6 +21,8 @@ use RAN\RepositoryProvider\RepositoryBrowseMode;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
 use RAN\RepositoryProvider\RepositoryBrowseResult;
 use RAN\RepositoryProvider\RepositoryDescriptor;
+use RAN\RepositoryProvider\Support\BoundedHttpClient;
+use RAN\RepositoryProvider\Support\PaginatedBrowser;
 use RuntimeException;
 
 /**
@@ -139,70 +141,59 @@ final class RepositoryBrowser {
 	}
 
 	/**
-	 * Resolve the immutable commit currently at a repository branch head.
+	 * Verify repository identity using a matching one-shot recent lookup when available, or fetch freshly otherwise.
 	 *
-	 * This request is used to reject delayed webhook deliveries before an
-	 * archive session (and its authentication hook) is created. Public
-	 * repositories remain anonymous unless a credential was explicitly
-	 * selected; private repositories may use the provider's default credential.
+	 * @throws ProviderRequestFailed When repository lookup fails.
 	 */
-	public function branch_head(
+	public function resolve_verified_repository_id(
 		string $full_name,
-		string $branch,
-		string $expected_repository_id,
-		?string $credential_id = null,
-		bool $is_private = false
-	): string {
-		$this->recent_repository = null;
-
-		$full_name = $this->validate_repository_name( $full_name );
-		$branch    = $this->validate_branch( $branch );
-		$identity  = $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private );
-
-		if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
-			$this->fail_request( 'repository_identity_changed' );
-		}
-
-		return $this->current_branch_head( $full_name, $branch, $credential_id, $is_private );
-	}
-
-	/**
-	 * Resolve a branch, tag or commit to an immutable repository-bound commit.
-	 *
-	 * Consumes any immediately preceding in-memory repository() descriptor once
-	 * when the exact locator, repository ID, visibility, and active credential
-	 * context all match; otherwise fetches fresh repository metadata.
-	 */
-	public function immutable_ref(
-		string $full_name,
-		string $ref,
 		string $expected_repository_id,
 		?string $credential_id = null,
 		bool $is_private = false
 	): string {
 		$recent                  = $this->recent_repository;
 		$this->recent_repository = null;
+		$full_name               = $this->validate_repository_name( $full_name );
 
-		$full_name     = $this->validate_repository_name( $full_name );
-		$ref           = $this->validate_ref( $ref );
-		$probe_headers = $this->reusable_request_headers(
+		$reusable = $this->reusable_request_headers(
 			$recent,
 			$full_name,
 			$expected_repository_id,
 			$credential_id,
 			$is_private
 		);
-
-		if ( null === $probe_headers ) {
-			$identity = $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private );
-
-			if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
-				$this->fail_request( 'repository_identity_changed' );
-			}
-
-			$probe_headers = $this->authenticated_request_headers( $credential_id, $is_private );
+		if ( null !== $reusable ) {
+			return $expected_repository_id;
 		}
 
+		return $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private )->provider_repository_id;
+	}
+
+	/**
+	 * Resolve a branch, tag, or commit reference to its immutable 40-hex commit SHA without repeating the repository lookup.
+	 *
+	 * @throws ProviderRequestFailed When the reference or repository cannot be read.
+	 */
+	public function commit_ref(
+		string $full_name,
+		string $ref,
+		?string $credential_id = null,
+		bool $is_private = false
+	): string {
+		$this->recent_repository = null;
+		$full_name               = $this->validate_repository_name( $full_name );
+		$ref                     = $this->validate_ref( $ref );
+		$probe_headers           = $this->authenticated_request_headers( $credential_id, $is_private );
+
+		return $this->fetch_commit_sha( $full_name, $ref, $probe_headers );
+	}
+
+	/** @param array<string, string> $probe_headers */
+	private function fetch_commit_sha(
+		string $full_name,
+		string $ref,
+		#[\SensitiveParameter] array $probe_headers
+	): string {
 		$headers           = $probe_headers;
 		$headers['Accept'] = 'application/vnd.github.sha';
 		$response          = $this->guarded_get(
@@ -253,6 +244,84 @@ final class RepositoryBrowser {
 		}
 
 		return strtolower( $sha );
+	}
+
+	/**
+	 * Resolve the immutable commit currently at a repository branch head.
+	 *
+	 * This request is used to reject delayed webhook deliveries before an
+	 * archive session (and its authentication hook) is created. Public
+	 * repositories remain anonymous unless a credential was explicitly
+	 * selected; private repositories may use the provider's default credential.
+	 */
+	public function branch_head(
+		string $full_name,
+		string $branch,
+		string $expected_repository_id,
+		?string $credential_id = null,
+		bool $is_private = false
+	): string {
+		$recent                  = $this->recent_repository;
+		$this->recent_repository = null;
+
+		$full_name = $this->validate_repository_name( $full_name );
+		$branch    = $this->validate_branch( $branch );
+		$reusable  = $this->reusable_request_headers(
+			$recent,
+			$full_name,
+			$expected_repository_id,
+			$credential_id,
+			$is_private
+		);
+		if ( null === $reusable ) {
+			$identity = $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private );
+
+			if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
+				$this->fail_request( 'repository_identity_changed' );
+			}
+		}
+
+		return $this->current_branch_head( $full_name, $branch, $credential_id, $is_private );
+	}
+
+	/**
+	 * Resolve a branch, tag or commit to an immutable repository-bound commit.
+	 *
+	 * Consumes any immediately preceding in-memory repository() descriptor once
+	 * when the exact locator, repository ID, visibility, and active credential
+	 * context all match; otherwise fetches fresh repository metadata.
+	 */
+	public function immutable_ref(
+		string $full_name,
+		string $ref,
+		string $expected_repository_id,
+		?string $credential_id = null,
+		bool $is_private = false
+	): string {
+		$recent                  = $this->recent_repository;
+		$this->recent_repository = null;
+
+		$full_name     = $this->validate_repository_name( $full_name );
+		$ref           = $this->validate_ref( $ref );
+		$probe_headers = $this->reusable_request_headers(
+			$recent,
+			$full_name,
+			$expected_repository_id,
+			$credential_id,
+			$is_private
+		);
+
+		if ( null === $probe_headers ) {
+			$identity = $this->fetch_repository( $full_name, $credential_id, 15, 65536, $is_private );
+
+			if ( ! hash_equals( $expected_repository_id, $identity->provider_repository_id ) ) {
+				$this->fail_request( 'repository_identity_changed' );
+			}
+
+			$probe_headers = $this->authenticated_request_headers( $credential_id, $is_private );
+		}
+
+		return $this->fetch_commit_sha( $full_name, $ref, $probe_headers );
 	}
 
 	/**
@@ -671,54 +740,41 @@ final class RepositoryBrowser {
 		?string $credential_id,
 		bool $public_only
 	): RepositoryBrowseResult {
-		$repositories      = array();
-		$had_invalid_items = false;
-
-		for ( $page = 1; ; ++$page ) {
-			$this->assert_operation?->__invoke();
-			if ( ! $request->has_capacity() ) {
-				return $this->partial_browse_result( $repositories, 503 );
+		$assert    = $this->assert_operation;
+		$browser   = new PaginatedBrowser(
+			null === $assert ? null : static function () use ( $assert ): bool {
+				$assert();
+				return true;
 			}
+		);
+		$separator = str_contains( $endpoint, '?' ) ? '&' : '?';
 
-			$separator = str_contains( $endpoint, '?' ) ? '&' : '?';
-			$url       = $endpoint . $separator . 'per_page=' . self::PER_PAGE . '&page=' . $page . '&sort=full_name';
-			try {
-				$items = $this->browse_request( $url, $headers, $request, true );
-			} catch ( RuntimeException | InvalidArgumentException $exception ) {
-				$this->assert_operation?->__invoke();
-				if ( array() === $repositories
-					|| ( $public_only
-						&& null !== $request->get_credential_id()
-						&& in_array( (int) $exception->getCode(), array( 401, 403, 429 ), true ) )
-				) {
-					throw $exception;
+		return $browser->browse(
+			$request,
+			function ( int $page, ?string $cursor, RepositoryBrowseRequest $browse_request ) use ( $endpoint, $separator, $headers, $credential_id ): array {
+				unset( $cursor );
+				$url   = $endpoint . $separator . 'per_page=' . self::PER_PAGE . '&page=' . $page . '&sort=full_name';
+				$items = $this->browse_request( $url, $headers, $browse_request, true );
+
+				$descriptors       = array();
+				$had_invalid_items = false;
+				foreach ( $items as $item ) {
+					$descriptor = $this->descriptor_from_item( $item, $credential_id );
+					if ( null === $descriptor ) {
+						$had_invalid_items = true;
+						continue;
+					}
+					$descriptors[] = $descriptor;
 				}
 
-				return $this->partial_browse_result( $repositories, (int) $exception->getCode(), $exception );
-			}
-
-			foreach ( $items as $item ) {
-				$repository = $this->descriptor_from_item( $item, $credential_id );
-				if ( null === $repository ) {
-					$had_invalid_items = true;
-					continue;
-				}
-				if ( $public_only && $repository->private ) {
-					continue;
-				}
-
-				$repositories[] = $repository;
-				if ( RepositoryBrowseRequest::MAX_RESULTS <= count( $repositories ) ) {
-					return $this->partial_browse_result( $repositories, 206 );
-				}
-			}
-
-			if ( count( $items ) < self::PER_PAGE ) {
-				$this->sort_repositories( $repositories );
-
-				return new RepositoryBrowseResult( $repositories, $had_invalid_items ? RepositoryBrowseResult::PROVIDER : null );
-			}
-		}
+				return array(
+					'items'             => $descriptors,
+					'has_more'          => count( $items ) >= self::PER_PAGE,
+					'had_invalid_items' => $had_invalid_items,
+				);
+			},
+			$public_only
+		);
 	}
 
 	/**
@@ -787,37 +843,14 @@ final class RepositoryBrowser {
 	 * is present without `rel="next"` (`false`), or is absent (`null`).
 	 */
 	private function link_next_state( mixed $response ): ?bool {
-		if ( ! is_array( $response ) ) {
+		if ( ! is_array( $response ) || ! GitHubHttpClient::has_response_header( $response, 'link' ) ) {
 			return null;
 		}
-		$header  = wp_remote_retrieve_header( $response, 'link' );
-		$values  = is_array( $header ) ? $header : array( $header );
-		$present = false;
-		foreach ( $values as $value ) {
-			if ( ! is_string( $value ) || '' === trim( $value ) ) {
-				continue;
-			}
-			$present = true;
-			if ( 1 === preg_match( '/(?:^|,)\s*<[^>\r\n]+>\s*(?:;\s*[^,;\r\n]+)*;\s*rel\s*=\s*(?:"(?:[^"]*\s)?next(?:\s[^"]*)?"|next(?=\s*(?:;|,|$)))/i', $value ) ) {
-				return true;
-			}
+		if ( '' === trim( GitHubHttpClient::response_header( $response, 'link' ) ) ) {
+			return null;
 		}
 
-		return $present ? false : null;
-	}
-
-	/** @param list<RepositoryDescriptor> $repositories */
-	private function partial_browse_result( array $repositories, int $status, ?\Throwable $exception = null ): RepositoryBrowseResult {
-		if ( array() === $repositories ) {
-			if ( null !== $exception && null !== ProviderFailure::carried( $exception ) ) {
-				throw $exception;
-			}
-			$this->fail_request( 'http_timeout', $status >= 400 && $status <= 599 ? $status : null );
-		}
-
-		$this->sort_repositories( $repositories );
-
-		return new RepositoryBrowseResult( $repositories, $this->partial_reason( $status, $exception ) );
+		return null !== BoundedHttpClient::next_link_url( $response );
 	}
 
 	private function partial_reason( int $status, ?\Throwable $exception = null ): string {
@@ -1073,17 +1106,5 @@ final class RepositoryBrowser {
 		} catch ( RuntimeException | InvalidArgumentException ) {
 			return null;
 		}
-	}
-
-	/**
-	 * @param list<RepositoryDescriptor> $repositories Repositories to sort.
-	 */
-	private function sort_repositories( array &$repositories ): void {
-		usort(
-			$repositories,
-			static function ( RepositoryDescriptor $left, RepositoryDescriptor $right ): int {
-				return strcasecmp( $left->locator, $right->locator );
-			}
-		);
 	}
 }
