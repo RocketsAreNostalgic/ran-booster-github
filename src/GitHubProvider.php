@@ -657,6 +657,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			}
 			throw new ProviderRequestFailed( $failure );
 		}
+		if ( ! str_starts_with( ltrim( $result['body'] ), '[' ) ) {
+			throw new ProviderRequestFailed( new ProviderFailure( 'response_invalid' ) );
+		}
 		$decoded = json_decode( $result['body'], true, 512, JSON_BIGINT_AS_STRING );
 		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) ) {
 			throw new ProviderRequestFailed( new ProviderFailure( 'response_invalid' ) );
@@ -776,8 +779,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			? null
 			: ( $immutable && ( ! is_array( $single_asset ) || null !== $single_sha ) );
 
-		$candidate = array(
-			'release_identity'      => self::canonical_decimal( $release['id'] ?? null ) ?? '',
+		$flags_valid = is_bool( $release['draft'] ?? null ) && is_bool( $release['prerelease'] ?? null );
+		$candidate   = array(
+			'release_identity'      => $flags_valid ? ( self::canonical_decimal( $release['id'] ?? null ) ?? '' ) : '',
 			'tag'                   => is_string( $release['tag_name'] ?? null ) ? $release['tag_name'] : '',
 			'draft'                 => is_bool( $release['draft'] ?? null ) ? $release['draft'] : false,
 			'prerelease'            => is_bool( $release['prerelease'] ?? null ) ? $release['prerelease'] : false,

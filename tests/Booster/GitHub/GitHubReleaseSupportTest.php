@@ -506,21 +506,34 @@ final class GitHubReleaseSupportTest extends TestCase {
 		self::assertArrayNotHasKey( 'artifact_identity', $first_candidate );
 		self::assertArrayNotHasKey( 'artifact_identity', $listed['candidates'][1] );
 
-		// 4. Non-object JSON list element fails closed with response_invalid.
+		// 4. Empty JSON object {} and non-object list elements fail closed with response_invalid; malformed draft/prerelease flags clear release_identity so Protocol 13 drops them as release_metadata_invalid.
+		foreach ( array( '{}', '[123]' ) as $invalid_list_body ) {
+			\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+				array(
+					array(
+						'response' => array( 'code' => 200 ),
+						'body'     => $invalid_list_body,
+					),
+				)
+			);
+			try {
+				$provider->list_releases( $reference );
+				self::fail( 'Expected response_invalid for invalid list payload: ' . $invalid_list_body );
+			} catch ( ProviderRequestFailed $failure ) {
+				self::assertSame( 'response_invalid', $failure->failure->reason );
+			}
+		}
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
 			array(
 				array(
 					'response' => array( 'code' => 200 ),
-					'body'     => '[123]',
+					'body'     => '[{"id":9103,"tag_name":"v2.0.2","draft":"yes","prerelease":"yes","immutable":true,"published_at":"2026-12-03T00:00:00Z","html_url":"https://github.com/owner/example/releases/tag/v2.0.2","assets":[]}]',
 				),
 			)
 		);
-		try {
-			$provider->list_releases( $reference );
-			self::fail( 'Expected response_invalid for non-object list element.' );
-		} catch ( ProviderRequestFailed $failure ) {
-			self::assertSame( 'response_invalid', $failure->failure->reason );
-		}
+		$malformed_flags = $provider->list_releases( $reference );
+		self::assertCount( 1, $malformed_flags['candidates'] );
+		self::assertSame( '', $malformed_flags['candidates'][0]['release_identity'] );
 
 		// 5. Explicit missing credential on a public repo fails closed with credential_missing.
 		$explicit_missing = new RepositoryReference( 'owner/example', '42', false, 'missing-profile' );

@@ -156,9 +156,10 @@ or fetch GitHub data; it stores only the injected contracts and lazy policy
 callables.
 
 Registration and later capability calls are separate lifecycle steps. Explicit
-operations may read credentials, make network requests or register native update
-handling. Passive construction is not a promise that all provider methods are
-side-effect free. Core retains orchestration and final mutation authority.
+operations may read credentials or make network requests. Passive construction
+is not a promise that all provider methods are side-effect free. Core retains
+orchestration, release custody, native update registration, and final mutation
+authority.
 
 ## Support and contributing
 
@@ -222,8 +223,7 @@ Transport failures carry `wp_http.` followed by the original string from
 `WP_Error::get_error_code()` in `ProviderFailure::source_code`.
 This origin identifies WordPress's HTTP layer: a filter or another plugin can
 supply that error code. It does not establish that WordPress core authored it.
-Release-updater rate-limit, operational/runtime, and domain rejection carriers similarly report
-`release_updater.<code_or_reason>` from the validated updater failure envelope.
+GitHub SAML SSO 403 challenges carry `github.sso_required`.
 
 Core screens each whole reference, including its origin, without changing its
 spelling. Its 64-byte limit includes the origin. Rejected, non-string and
@@ -233,18 +233,23 @@ The reference never changes the closed failure reason, legacy code, retry facts
 or wording. Other HTTP-status and local failures keep an absent source code;
 GitHub messages, headers, bodies and exception codes do not supply one.
 
-Release listings forward `search_exhausted` and the diagnostics report unchanged
-when the updater supplies both fields. Core owns normalization and screening.
-Inspection and acquisition also forward every independent bounded updater rejection
-reason in check order via `RepositoryReleaseRejected`, while operational/transport
-release failures carry `ProviderFailure` via `ProviderRequestFailed`.
+Release listings return bounded candidate metadata, `search_exhausted`,
+conditional validation headers, and rate-limit facts for Core's Protocol 13
+custody layer. `resolve_release()` verifies repository identity, release
+metadata, ZIP asset rules, and exact commit resolution, returning Hop-1
+download descriptors (`Accept: application/octet-stream` and a fresh on-demand
+`authorize` closure for private repositories) while Core owns archive download,
+verification, inspection, and installation. Domain release rejections carry
+every independent bounded reason in check order via `RepositoryReleaseRejected`,
+while operational/transport release failures carry `ProviderFailure` via
+`ProviderRequestFailed`.
 
-Provider API 16 and stateless `RepositoryWebhookLifecycle`
-(`repository-webhook-management/4`) replace earlier API 15 and API 14 / webhook v3
+Provider API 17 and stateless `RepositoryWebhookLifecycle`
+(`repository-webhook-management/4`) replace earlier API 16 and API 14 / webhook v3
 contracts, and in-plugin release-workflow assistance (`RepositoryReleaseWorkflowManagementV3`/`V4`)
-is retired. Core owns webhook installation storage, durable activity history and
-replacement selection (`ProviderRegistry::supersede_github`); `GitHubProvider::create()`
-keeps passive construction and guarded operation lifetime.
+is retired. Core owns webhook installation storage, durable activity history,
+release custody, and replacement selection (`ProviderRegistry::supersede_github`);
+`GitHubProvider::create()` keeps passive construction and guarded operation lifetime.
 
 `ProviderMetadata::archive_api_version` is 2. A selected commit must be a canonical
 lowercase 40-character GitHub SHA. The provider rechecks repository identity, current
