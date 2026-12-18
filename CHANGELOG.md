@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.39](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.38...v1.0.0-beta.39) (2026-12-18)
+
+
+### Features
+
+* **provider:** adopt Support SDK and Provider API 17 releases ([#192](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/192)) ([3618616](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/commit/3618616115ee7f0e76b229f6454e469d354df5d4))
+
 ## [1.0.0-beta.38](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.37...v1.0.0-beta.38) (2026-12-16)
 
 
