@@ -41,7 +41,7 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 The package version, `V1` PHP namespace, and outer Provider API are separate
 contracts. Do not infer host compatibility from matching version numbers.
 
-**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 17 / v4 contract definitions against Core (`a5ba4baa8e71`, API 17 Strategy X certification), as identified in [the contribution guide](CONTRIBUTING.md). Earlier API 16 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
+**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 17 / v4 contract definitions against Core (`a5ba4baa8e71`, API 17 Strategy X certification), as named in the `host-contract` job in [CI](.github/workflows/ci.yml). Earlier API 16 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
 
 This is prerelease software. Pin an immutable release and retain the consuming
 application's lockfile. Public contracts and prerelease persistence formats can
