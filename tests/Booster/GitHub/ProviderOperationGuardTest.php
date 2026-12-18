@@ -164,7 +164,12 @@ final class ProviderOperationGuardTest extends TestCase {
 					},
 					$store
 				)
-				: GitHubProvider::create( $store, new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+				: GitHubProvider::create(
+					$store,
+					new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+					static fn (): bool => true,
+					static fn (): int => 52_428_800
+				);
 			self::assertInstanceOf( GitHubProvider::class, $provider );
 
 			$archive = $provider->prepare_archive(
@@ -201,7 +206,12 @@ final class ProviderOperationGuardTest extends TestCase {
 			)
 		);
 		$store    = new RepositoryResolverSecretsStub( array( 'public-profile' => $token ) );
-		$provider = GitHubProvider::create( $store, new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+		$provider = GitHubProvider::create(
+			$store,
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
+		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		$anonymous = $provider->prepare_archive(
 			new ArchiveRequest( new RepositoryReference( 'owner/example', '42', false, null ), 'main' )
@@ -595,7 +605,12 @@ final class ProviderOperationGuardTest extends TestCase {
 	}
 
 	private function provider( callable $guard, ?ProviderCredentialStore $store = null ): GitHubProvider {
-		$provider = GitHubProvider::create( $store ?? new RepositoryResolverSecretsStub(), new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), $guard );
+		$provider = GitHubProvider::create(
+			$store ?? new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			$guard,
+			static fn (): int => 52_428_800
+		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		return $provider;
 	}

@@ -80,17 +80,17 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	private ArchivePreparationFlow $archive_flow;
 
 	/**
-	 * @param (callable(): bool)|null $operation_guard        Optional operation liveness check; returning false aborts outbound calls.
-	 * @param (callable(): int)|null  $maximum_artifact_bytes Optional lazy release ZIP byte ceiling for pre-download checks.
+	 * @param callable(): bool $operation_guard        Operation liveness check; returning false aborts outbound calls.
+	 * @param callable(): int  $maximum_artifact_bytes Lazy release ZIP byte ceiling for pre-download checks.
 	 * @return self The factory constructs this concrete first-party provider.
 	 */
 	public static function create(
 		ProviderCredentialStore $credentials,
 		AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
-		?callable $operation_guard = null,
-		?callable $maximum_artifact_bytes = null
+		callable $operation_guard,
+		callable $maximum_artifact_bytes
 	): RepositoryProvider {
-		$assert_operation = null === $operation_guard ? null : static function () use ( $operation_guard ): void {
+		$assert_operation = static function () use ( $operation_guard ): void {
 			try {
 				if ( true === $operation_guard() ) {
 					return;
@@ -107,7 +107,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			new WebhookNormalizer( $delivery_evidence, $assert_operation ),
 			new RepositoryWebhookClient( $assert_operation ),
 			$assert_operation,
-			null === $maximum_artifact_bytes ? null : Closure::fromCallable( $maximum_artifact_bytes )
+			Closure::fromCallable( $maximum_artifact_bytes )
 		);
 		if ( function_exists( 'add_filter' ) ) {
 			( new GitHubDocumentation( $provider->get_metadata() ) )->register();
@@ -116,14 +116,17 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		return $provider;
 	}
 
-	/** @param (Closure(): int)|null $maximum_artifact_bytes */
+	/**
+	 * @param Closure(): void $assert_operation
+	 * @param Closure(): int  $maximum_artifact_bytes
+	 */
 	private function __construct(
 		ProviderCredentialStore $credentials,
 		RepositoryBrowser $browser,
 		WebhookNormalizer $webhooks,
 		RepositoryWebhookClient $webhook_client,
-		private ?Closure $assert_operation = null,
-		private ?Closure $maximum_artifact_bytes = null
+		private Closure $assert_operation,
+		private Closure $maximum_artifact_bytes
 	) {
 		$this->credentials       = $credentials;
 		$this->browser           = $browser;
@@ -258,7 +261,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	}
 
 	public function list_branches( RepositoryBranchListRequest $request ): RepositoryBranchListResult {
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 
 		return $this->browser->list_branches( $request );
 	}
@@ -324,7 +327,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		array $conditional = array(),
 		bool $asset_binding = false
 	): array {
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		$encoded = GitHubRepositoryIdentity::encode_repository( $repository->locator );
 		if ( null === $encoded ) {
 			throw new InvalidArgumentException( 'The GitHub repository locator is invalid.' );
@@ -426,7 +429,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		string $provider_release_id,
 		?string $expected_tag = null
 	): array {
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		$encoded       = GitHubRepositoryIdentity::encode_repository( $repository->locator );
 		$expected_repo = self::canonical_decimal( $repository->provider_repository_id );
 		if ( null === $encoded || null === $expected_repo ) {
@@ -604,11 +607,11 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		return $this->webhook_client->delete( $repository_id, $repository, $callback_url, $credential['secret'], $credential['kind'] );
 	}
 
-	/** @return (Closure(): bool)|null */
-	private function operation_allowed_callback(): ?Closure {
+	/** @return Closure(): bool */
+	private function operation_allowed_callback(): Closure {
 		$assert = $this->assert_operation;
 
-		return null === $assert ? null : static function () use ( $assert ): bool {
+		return static function () use ( $assert ): bool {
 			$assert();
 			return true;
 		};
@@ -794,8 +797,8 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		if ( $asset_binding && is_array( $single_asset ) && ! $bad_digest ) {
 			$asset_id  = self::canonical_decimal( $single_asset['id'] ?? null );
 			$size      = is_int( $single_asset['size'] ?? null ) && $single_asset['size'] > 0 ? $single_asset['size'] : null;
-			$max_bytes = null !== $this->maximum_artifact_bytes ? ( $this->maximum_artifact_bytes )() : null;
-			$size_ok   = null !== $size && ( ! is_int( $max_bytes ) || $max_bytes <= 0 || $size <= $max_bytes );
+			$max_bytes = ( $this->maximum_artifact_bytes )();
+			$size_ok   = null !== $size && ( $max_bytes <= 0 || $size <= $max_bytes );
 			if ( null !== $asset_id && $size_ok && 'uploaded' === ( $single_asset['state'] ?? null ) ) {
 				$candidate['artifact_identity'] = $asset_id;
 				if ( null !== $single_sha ) {
@@ -841,10 +844,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		}
 
 		$failures  = array();
-		$max_bytes = null !== $this->maximum_artifact_bytes ? ( $this->maximum_artifact_bytes )() : null;
+		$max_bytes = ( $this->maximum_artifact_bytes )();
 		if ( null === $identity || null === $size ) {
 			$failures[] = new ProviderFailure( 'release_invalid' );
-		} elseif ( is_int( $max_bytes ) && $max_bytes > 0 && $size > $max_bytes ) {
+		} elseif ( $max_bytes > 0 && $size > $max_bytes ) {
 			$failures[] = new ProviderFailure( 'package_archive_too_large' );
 		}
 		if ( 'uploaded' !== ( $asset['state'] ?? null ) ) {
@@ -872,14 +875,14 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			return null;
 		}
 
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		try {
 			$credential = $this->credentials->credential_material( $repository->credential_id );
 		} catch ( \Throwable ) {
-			$this->assert_operation?->__invoke();
+			( $this->assert_operation )();
 			throw new ProviderRequestFailed( new ProviderFailure( 'credential_store_unavailable' ) );
 		}
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 
 		$token = is_array( $credential ) && is_string( $credential['secret'] ?? null ) ? trim( $credential['secret'] ) : '';
 		if ( '' === $token ) {
@@ -904,18 +907,18 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 
 		$credential_id = $repository->credential_id;
 		if ( null === $credential_id ) {
-			$this->assert_operation?->__invoke();
+			( $this->assert_operation )();
 			try {
 				$material = $this->credentials->credential_material( null );
 			} catch ( \Throwable ) {
-				$this->assert_operation?->__invoke();
+				( $this->assert_operation )();
 				throw new ProviderRequestFailed( new ProviderFailure( 'credential_store_unavailable' ) );
 			}
-			$this->assert_operation?->__invoke();
+			( $this->assert_operation )();
 			$resolved_id = is_array( $material ) && is_string( $material['id'] ?? null ) && '' !== $material['id']
 				? $material['id']
 				: null;
-			if ( null !== $this->assert_operation && null === $resolved_id ) {
+			if ( null === $resolved_id ) {
 				throw new ProviderRequestFailed( new ProviderFailure( null === $material ? 'credential_missing' : 'credential_format_invalid' ) );
 			}
 			$credential_id = $resolved_id;
@@ -923,7 +926,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 
 		return function ( #[\SensitiveParameter] string $url ) use ( $credential_id, $repository ): array {
 			unset( $url );
-			$this->assert_operation?->__invoke();
+			( $this->assert_operation )();
 			$ref   = new RepositoryReference( $repository->locator, $repository->provider_repository_id, $repository->private, $credential_id );
 			$token = $this->release_token( $ref );
 
@@ -990,17 +993,17 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			return $this->pre_http_webhook_failure( 'invalid_token', 'Choose a saved GitHub credential.' );
 		}
 
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		try {
 			$material = $this->credentials->credential_material( $credential_profile_id );
 		} catch ( \Throwable ) {
-			$this->assert_operation?->__invoke();
+			( $this->assert_operation )();
 			return $this->pre_http_webhook_failure(
 				'credential_store_unavailable',
 				'Booster could not read the saved GitHub credential. Nothing was changed on GitHub.'
 			);
 		}
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 
 		$secret = is_array( $material ) && is_string( $material['secret'] ?? null ) ? trim( $material['secret'] ) : '';
 		if ( '' === $secret ) {
@@ -1044,9 +1047,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			throw new RuntimeException( 'Choose a saved GitHub credential.', 400 );
 		}
 
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		$material = $this->credentials->credential_material( $credential_profile_id );
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		$secret = is_array( $material ) && is_string( $material['secret'] ?? null ) ? trim( $material['secret'] ) : '';
 		if ( '' === $secret ) {
 			throw new RuntimeException( 'The selected GitHub credential is unavailable.', 400 );
@@ -1080,9 +1083,9 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		}
 
 		$credential_id = $repository->credential_id;
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		$credential = $this->credentials->credential_material( $credential_id );
-		$this->assert_operation?->__invoke();
+		( $this->assert_operation )();
 		$token = is_array( $credential ) ? ( $credential['secret'] ?? '' ) : '';
 
 		if ( ! is_string( $token ) || '' === trim( $token ) ) {
@@ -1090,19 +1093,19 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				throw new RuntimeException( 'The selected GitHub credential is not configured.' );
 			}
 
-			throw new RuntimeException( 'RAN_BOOSTER_GITHUB_TOKEN or the Booster secrets file is not configured.' );
+			throw new RuntimeException( 'RAN_BOOSTER_GH_TOKEN or the Booster secrets file is not configured.' );
 		}
 
 		$resolved_id = is_string( $credential['id'] ?? null ) && '' !== $credential['id']
 			? $credential['id']
 			: null;
-		if ( null !== $this->assert_operation && null === $resolved_id ) {
+		if ( null === $resolved_id ) {
 			throw new RuntimeException( 'The selected GitHub credential identity is unavailable.' );
 		}
-		$lookup_id = $resolved_id ?? $credential_id;
+		$lookup_id = $resolved_id;
 
 		return function ( #[\SensitiveParameter] array $arguments ) use ( $lookup_id ): array {
-			$this->assert_operation?->__invoke();
+			( $this->assert_operation )();
 			$arguments['headers']['Authorization'] = 'Bearer ' . $this->credential( $lookup_id );
 
 			return $arguments;

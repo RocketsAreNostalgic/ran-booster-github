@@ -21,9 +21,11 @@ use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
  */
 final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 
-	private const TOKEN_CONSTANT  = 'RAN_BOOSTER_GITHUB_TOKEN';
-	private const MIN_TOKEN_BYTES = 40;
-	private const MAX_TOKEN_BYTES = 255;
+	private const TOKEN_CONSTANT             = 'RAN_BOOSTER_GH_TOKEN';
+	private const CLASSIC_CONSTANT_KEYS      = array( 'kind', 'token' );
+	private const FINE_GRAINED_CONSTANT_KEYS = array( 'kind', 'owner', 'token' );
+	private const MIN_TOKEN_BYTES            = 40;
+	private const MAX_TOKEN_BYTES            = 255;
 
 	private StandardCredentialPolicy $policy;
 
@@ -72,20 +74,7 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 					);
 				}
 			},
-			constant_names: array( self::TOKEN_CONSTANT ),
-			from_constants: static function ( #[\SensitiveParameter] array $constants ): ?array {
-				$token = $constants[ self::TOKEN_CONSTANT ] ?? '';
-				if ( ! is_string( $token ) || '' === trim( $token ) ) {
-					return null;
-				}
-
-				return array(
-					'label'         => 'Deployment configuration',
-					'kind'          => 'classic',
-					'configuration' => array(),
-					'secret'        => trim( $token ),
-				);
-			}
+			constant_names: array( self::TOKEN_CONSTANT )
 		);
 	}
 
@@ -96,14 +85,6 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 	 */
 	public static function credential_kinds(): array {
 		return array(
-			new CredentialKindMetadata(
-				'classic',
-				'Classic personal access token',
-				'Personal access token',
-				'ghp_...',
-				array(),
-				'Classic PAT'
-			),
 			new CredentialKindMetadata(
 				'fine-grained',
 				'Fine-grained personal access token',
@@ -120,6 +101,14 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 					),
 				),
 				'Fine-grained PAT'
+			),
+			new CredentialKindMetadata(
+				'classic',
+				'Classic personal access token',
+				'Personal access token',
+				'ghp_...',
+				array(),
+				'Classic PAT'
 			),
 		);
 	}
@@ -144,6 +133,105 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 	}
 
 	public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
-		return $this->policy->credential_from_constants( $constants );
+		$value = $constants[ self::TOKEN_CONSTANT ] ?? null;
+		if ( null === $value ) {
+			return null;
+		}
+
+		if ( is_string( $value ) ) {
+			if ( 1 === preg_match( '/[\x00-\x1F\x7F]/', $value ) ) {
+				throw new InvalidCredentialInput(
+					InvalidCredentialInput::INVALID_SECRET_SHAPE,
+					'The credential secret cannot contain control characters.'
+				);
+			}
+			$token = trim( $value, ' ' );
+			if ( '' === $token ) {
+				throw new InvalidCredentialInput(
+					InvalidCredentialInput::INVALID_SECRET_SHAPE,
+					'RAN_BOOSTER_GH_TOKEN must be a non-empty personal access token or associative array.'
+				);
+			}
+			if ( str_starts_with( $token, 'github_pat_' ) ) {
+				throw new InvalidCredentialInput(
+					InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH,
+					'Fine-grained personal access tokens in RAN_BOOSTER_GH_TOKEN must use an associative array with kind, owner, and token.'
+				);
+			}
+
+			return $this->normalize_credential(
+				array(
+					'label'         => 'Deployment configuration',
+					'kind'          => 'classic',
+					'configuration' => array(),
+				),
+				$token
+			);
+		}
+
+		if ( ! is_array( $value ) || array() === $value || array_is_list( $value ) ) {
+			throw new InvalidCredentialInput(
+				InvalidCredentialInput::INVALID_CONFIGURATION,
+				'RAN_BOOSTER_GH_TOKEN must be a personal access token string or an associative array.'
+			);
+		}
+
+		$kind = $value['kind'] ?? null;
+		if ( ! is_string( $kind ) || ! in_array( $kind, array( 'classic', 'fine-grained' ), true ) ) {
+			throw new InvalidCredentialInput(
+				InvalidCredentialInput::INVALID_CONFIGURATION,
+				'RAN_BOOSTER_GH_TOKEN array configuration requires kind to be classic or fine-grained.'
+			);
+		}
+
+		$allowed_keys = 'classic' === $kind ? self::CLASSIC_CONSTANT_KEYS : self::FINE_GRAINED_CONSTANT_KEYS;
+		if ( array() !== array_diff( array_keys( $value ), $allowed_keys ) ) {
+			throw new InvalidCredentialInput(
+				InvalidCredentialInput::INVALID_CONFIGURATION,
+				'RAN_BOOSTER_GH_TOKEN contains unsupported fields.'
+			);
+		}
+
+		$raw_token = $value['token'] ?? null;
+		if ( ! is_string( $raw_token ) || 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_token ) ) {
+			throw new InvalidCredentialInput(
+				InvalidCredentialInput::INVALID_SECRET_SHAPE,
+				'RAN_BOOSTER_GH_TOKEN requires a single-line personal access token string.'
+			);
+		}
+
+		$configuration = array();
+		if ( 'fine-grained' === $kind ) {
+			$raw_owner = $value['owner'] ?? '';
+			if ( ! is_string( $raw_owner )
+				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_owner )
+				|| ! GitHubRepositoryIdentity::is_valid_owner( trim( $raw_owner, ' ' ) )
+			) {
+				throw new InvalidCredentialInput(
+					InvalidCredentialInput::INVALID_CONFIGURATION,
+					'Enter the GitHub user or organisation selected as the token\'s resource owner, not an email address.'
+				);
+			}
+			$configuration = array( 'owner' => trim( $raw_owner, ' ' ) );
+		}
+
+		$normalized = $this->normalize_credential(
+			array(
+				'label'         => 'Deployment configuration',
+				'kind'          => $kind,
+				'configuration' => $configuration,
+			),
+			$raw_token
+		);
+		$this->validate_submitted_credential(
+			array(
+				'label'         => $normalized['label'],
+				'kind'          => $normalized['kind'],
+				'configuration' => $normalized['configuration'],
+			),
+			$normalized['secret']
+		);
+
+		return $normalized;
 	}
 }

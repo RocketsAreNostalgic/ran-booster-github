@@ -4,7 +4,19 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 php "$root/tests/analysis-coverage.php"
 php "$root/tests/analysis-coverage.php" "$root" --development
 fixture="$(mktemp -d)"
-trap 'rm -rf "$fixture"' EXIT
+completed=0
+cleanup() {
+    local status=$?
+    rm -rf "$fixture"
+    if [[ "$status" -eq 0 && "$completed" -ne 1 ]]; then
+        exit 1
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
+replace_in_file() {
+    php -r '$path=$argv[1]; $contents=file_get_contents($path); if (!is_string($contents)) { exit(1); } $updated=preg_replace($argv[2], $argv[3], $contents, 1, $count); if (!is_string($updated) || $count < 1 || false === file_put_contents($path, $updated)) { exit(1); }' "$1" "$2" "$3"
+}
 cp "$root/composer.json" "$root/composer.lock" "$root/phpstan.neon" "$root/phpstan-development.neon" "$fixture/"
 cp -R "$root/src" "$fixture/src"
 cp -R "$root/tests" "$fixture/tests"
@@ -25,15 +37,15 @@ for profile in production development; do
         profile_args=(--development)
     fi
     printf '<?php\nfunction ran_provider_level_eight_probe(?DateTimeImmutable $value): void { echo $value->getTimestamp(); }\n' > "$fixture/$path"
-    php "$root/tests/analysis-coverage.php" "$fixture" "${profile_args[@]}"
+    php "$root/tests/analysis-coverage.php" "$fixture" ${profile_args[@]+"${profile_args[@]}"}
     (cd "$fixture" && vendor/bin/phpstan analyse --configuration="$configuration" --level=7 --no-progress --memory-limit=512M --error-format=json) > "$fixture/level-seven.json"
     status=0
     analyze > "$fixture/level-eight.json" 2> "$fixture/level-eight.log" || status=$?
     test "$status" -eq 1
     php -r '$r=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);foreach($r["files"][realpath($argv[2])]["messages"]??[] as $m){if(($m["identifier"]??"")==="method.nonObject"){exit(0);}}exit(1);' "$fixture/level-eight.json" "$fixture/$path"
     rm "$fixture/$path"
-    sed -i 's/level: 8/level: 7/' "$fixture/$configuration"
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${profile_args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    replace_in_file "$fixture/$configuration" '/level: 8/' 'level: 7'
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${profile_args[@]+"${profile_args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
     cp "$root/$configuration" "$fixture/$configuration"
 done
@@ -85,13 +97,13 @@ for profile in production development; do
         if [[ "$suffix" == none ]]; then path="$directory/template-command"; fi
         for shape in html bom-long-echo; do
             php -r '$body=$argv[2]==="html"?"<main>template</main><?php function ran_provider_template(): int { return \"invalid\"; }":"\xEF\xBB\xBF<main>".str_repeat("x",8192)."</main><?= ran_provider_missing_template(); ?>";file_put_contents($argv[1],$body);' "$fixture/$path" "$shape"
-            if php "$root/tests/analysis-coverage.php" "$fixture" "${profile_args[@]}" > "$fixture/guard.log" 2>&1; then echo "Template escaped: $profile/$path/$shape" >&2; exit 1; fi
+            if php "$root/tests/analysis-coverage.php" "$fixture" ${profile_args[@]+"${profile_args[@]}"} > "$fixture/guard.log" 2>&1; then echo "Template escaped: $profile/$path/$shape" >&2; exit 1; fi
             grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
             rm "$fixture/$path"
         done
     done
     printf '<main>future template</main>\n' > "$fixture/$directory/template.phtml"
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${profile_args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${profile_args[@]+"${profile_args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
     rm "$fixture/$directory/template.phtml"
 done
@@ -107,18 +119,18 @@ for mode in production development; do
     for suffix in tpl inc phtml custom html htm; do
         printf '<main><? echo "executed"; ?>' > "$fixture/$prefix"short.$suffix
         for enabled in 0 1; do
-            if php -d short_open_tag="$enabled" "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+            if php -d short_open_tag="$enabled" "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
             grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
         done
         rm "$fixture/$prefix"short.$suffix
     done
     printf '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><root/>' > "$fixture/$prefix"example.xml
-    php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}"
+    php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"}
     printf '<? echo "executed"; ?>' >> "$fixture/$prefix"example.xml
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
     printf '<?xmlfake payload?><root/>' > "$fixture/$prefix"example.xml
-    if php "$root/tests/analysis-coverage.php" "$fixture" "${args[@]}" > "$fixture/guard.log" 2>&1; then exit 1; fi
+    if php "$root/tests/analysis-coverage.php" "$fixture" ${args[@]+"${args[@]}"} > "$fixture/guard.log" 2>&1; then exit 1; fi
     grep -q 'Nonstandard-extension PHP' "$fixture/guard.log"
     rm "$fixture/$prefix"example.xml
 done
@@ -155,12 +167,12 @@ printf '<?php\nconst RAN_PROVIDER_FIXTURE_ONLY = 1;\n' > "$fixture/tests/Support
 printf '<?php\necho RAN_PROVIDER_FIXTURE_ONLY;\n' > "$fixture/scan-isolation.php"
 if analyze > "$fixture/isolation.json" 2> "$fixture/isolation.log"; then exit 1; fi
 grep -q 'RAN_PROVIDER_FIXTURE_ONLY' "$fixture/isolation.json"
-sed -i 's/analyseAndScan:/analyse:/' "$fixture/phpstan.neon"
+replace_in_file "$fixture/phpstan.neon" '/analyseAndScan:/' 'analyse:'
 analyze > "$fixture/leaked.json" 2> "$fixture/leaked.log" || true
 php -r '$r=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);if(!isset($r["files"]))exit(1);foreach($r["files"] as $f)foreach($f["messages"] as $m)if(str_contains($m["message"],"RAN_PROVIDER_FIXTURE_ONLY"))exit(1);' "$fixture/leaked.json"
 rm "$fixture/scan-isolation.php"
 cp "$root/phpstan.neon" "$fixture/phpstan.neon"
-sed -i 's/- \.$/- src/' "$fixture/phpstan.neon"
+replace_in_file "$fixture/phpstan.neon" '/- \.$/m' '- src'
 if php "$root/tests/analysis-coverage.php" "$fixture" > "$fixture/guard.log" 2>&1; then exit 1; fi
 grep -q 'Review inclusive analysis scope' "$fixture/guard.log"
 echo 'PASS inclusive analysis: root, nested, split/moved, role collision, exclusions and unsupported extensions.'
@@ -185,7 +197,7 @@ done
 for change in level exclusion ignore; do
     cp "$root/phpstan-development.neon" "$fixture/phpstan-development.neon"
     case "$change" in
-        level) sed -i 's/level: 8/level: 7/' "$fixture/phpstan-development.neon" ;;
+        level) replace_in_file "$fixture/phpstan-development.neon" '/level: 8/' 'level: 7' ;;
         exclusion) printf '\t\t\t- tests/*\n' >> "$fixture/phpstan-development.neon" ;;
         ignore) printf '\tignoreErrors: []\n' >> "$fixture/phpstan-development.neon" ;;
     esac
@@ -218,3 +230,4 @@ test "$status" -eq 1
 php -r '$r=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);foreach($r["files"][realpath($argv[2])]["messages"]??[] as $m){if(($m["identifier"]??"")==="return.unusedType"){exit(0);}}exit(1);' "$fixture/foreign-outside.json" "$fixture/tests/outside-foreign.php" || { cat "$fixture/foreign-outside.json" >&2; exit 1; }
 rm "$fixture/tests/outside-foreign.php"
 echo 'PASS development analysis: future root/test/script files, minimum level, omissions and occurrence-local tool exceptions.'
+completed=1

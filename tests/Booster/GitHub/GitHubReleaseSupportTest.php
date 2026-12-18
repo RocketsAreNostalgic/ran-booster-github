@@ -275,7 +275,7 @@ final class GitHubReleaseSupportTest extends TestCase {
 		$capped = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			null,
+			static fn (): bool => true,
 			static fn (): int => 10_000
 		);
 		self::assertInstanceOf( GitHubProvider::class, $capped );
@@ -355,7 +355,7 @@ final class GitHubReleaseSupportTest extends TestCase {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
 			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			null,
+			static fn (): bool => true,
 			static function () use ( &$limit, &$reads ): int {
 				++$reads;
 				return $limit;
@@ -634,7 +634,9 @@ final class GitHubReleaseSupportTest extends TestCase {
 	private function provider( array $secrets = array() ): GitHubProvider {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub( $secrets ),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 

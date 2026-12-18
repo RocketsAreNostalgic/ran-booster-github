@@ -89,7 +89,12 @@ final class RevisionNotFoundTest extends TestCase {
 
 	public function test_manual_archive_request_without_expected_branch_reports_missing_ref(): void {
 		$this->queue( $this->response( 404 ), $this->response( 200, '[]' ) );
-		$provider = GitHubProvider::create( new RepositoryResolverSecretsStub(), new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
+		$provider = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
+		);
 		try {
 			$provider->prepare_archive( new ArchiveRequest( new RepositoryReference( 'owner/example', '42', false, null ), 'missing' ) );
 			self::fail( 'A manual branch check must not prepare an unavailable revision.' );
