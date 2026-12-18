@@ -1,16 +1,23 @@
 <?php
+/**
+ * GitHub credential normalization, constant resolution, and submission validation policy.
+ *
+ * @package RAN\BoosterGitHubProvider
+ */
 
 declare(strict_types=1);
 
 namespace RAN\BoosterGitHubProvider\V1;
 
+use RAN\RepositoryProvider\Admin\CredentialFieldMetadata;
+use RAN\RepositoryProvider\Admin\CredentialKindMetadata;
 use RAN\RepositoryProvider\InvalidCredentialInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderCredentialPolicy;
-use RuntimeException;
+use RAN\RepositoryProvider\Support\StandardCredentialPolicy;
 
 /**
- * GitHub credential normalization, constant resolution, and submission validation policy.
+ * GitHub credential policy delegating shared normalization and constant handling to StandardCredentialPolicy.
  */
 final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 
@@ -18,116 +25,125 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 	private const MIN_TOKEN_BYTES = 40;
 	private const MAX_TOKEN_BYTES = 255;
 
+	private StandardCredentialPolicy $policy;
+
+	public function __construct() {
+		$this->policy = new StandardCredentialPolicy(
+			ProviderCode::parse( 'gh' ),
+			self::credential_kinds(),
+			host_validator: static function ( string $kind, array $configuration ): array {
+				if ( 'classic' === $kind ) {
+					return array();
+				}
+				$owner = $configuration['owner'] ?? '';
+				if ( ! GitHubRepositoryIdentity::is_valid_owner( $owner ) ) {
+					// Core revalidates the closed reason and safe fixed copy.
+					throw new InvalidCredentialInput(
+						InvalidCredentialInput::INVALID_CONFIGURATION,
+						'Enter the GitHub user or organisation selected as the token\'s resource owner, not an email address.'
+					);
+				}
+
+				return array( 'owner' => $owner );
+			},
+			submission_validator: static function ( array $metadata, #[\SensitiveParameter] string $secret ): void {
+				$kind = $metadata['kind'] ?? '';
+				if ( 'classic' === $kind && ! str_starts_with( $secret, 'ghp_' ) ) {
+					throw new InvalidCredentialInput(
+						InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH,
+						'This token does not look like a classic personal access token. Choose Fine-grained personal access token if it is a fine-grained token.'
+					);
+				}
+				if ( 'fine-grained' === $kind && ! str_starts_with( $secret, 'github_pat_' ) ) {
+					$message = str_starts_with( $secret, 'ghp_' )
+						? 'This token looks like a classic personal access token. Choose Classic personal access token or paste a fine-grained token.'
+						: 'This token does not look like a fine-grained personal access token. Choose Classic personal access token if it is a classic token.';
+					throw new InvalidCredentialInput( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $message );
+				}
+
+				$length = strlen( $secret );
+				if ( $length < self::MIN_TOKEN_BYTES
+					|| $length > self::MAX_TOKEN_BYTES
+					|| 1 !== preg_match( '/\A[A-Za-z0-9_]+\z/D', $secret )
+				) {
+					throw new InvalidCredentialInput(
+						InvalidCredentialInput::INVALID_SECRET_SHAPE,
+						'Enter a GitHub personal access token containing 40 to 255 letters, numbers, or underscores.'
+					);
+				}
+			},
+			constant_names: array( self::TOKEN_CONSTANT ),
+			from_constants: static function ( #[\SensitiveParameter] array $constants ): ?array {
+				$token = $constants[ self::TOKEN_CONSTANT ] ?? '';
+				if ( ! is_string( $token ) || '' === trim( $token ) ) {
+					return null;
+				}
+
+				return array(
+					'label'         => 'Deployment configuration',
+					'kind'          => 'classic',
+					'configuration' => array(),
+					'secret'        => trim( $token ),
+				);
+			}
+		);
+	}
+
+	/**
+	 * Shared GitHub credential-kind metadata consumed by both CredentialPolicy and ProviderAdminMetadata.
+	 *
+	 * @return list<CredentialKindMetadata>
+	 */
+	public static function credential_kinds(): array {
+		return array(
+			new CredentialKindMetadata(
+				'classic',
+				'Classic personal access token',
+				'Personal access token',
+				'ghp_...',
+				array(),
+				'Classic PAT'
+			),
+			new CredentialKindMetadata(
+				'fine-grained',
+				'Fine-grained personal access token',
+				'Personal access token',
+				'github_pat_...',
+				array(
+					new CredentialFieldMetadata(
+						'owner',
+						'Resource owner',
+						'text',
+						true,
+						'organization-or-user',
+						'Enter the GitHub username or organization selected as the token resource owner, not an email address.'
+					),
+				),
+				'Fine-grained PAT'
+			),
+		);
+	}
+
 	public function get_provider(): ProviderCode {
-		return ProviderCode::parse( 'gh' );
+		return $this->policy->get_provider();
 	}
 
 	public function normalize_credential( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
-		$label         = $this->required_string( $metadata['label'] ?? null, 'Credential label' );
-		$kind          = $this->required_string( $metadata['kind'] ?? null, 'Credential kind' );
-		$configuration = $metadata['configuration'] ?? array();
-		$secret        = $this->required_string( $secret, 'Credential secret' );
-
-		if ( ! is_array( $configuration ) ) {
-			throw new RuntimeException( 'Credential configuration must be a record.' );
-		}
-
-		$this->assert_only_keys( $configuration, array( 'owner' ) );
-		if ( ! in_array( $kind, array( 'classic', 'fine-grained' ), true ) ) {
-			throw new RuntimeException( 'GitHub credential kind must be classic or fine-grained.' );
-		}
-
-		$raw_owner = $configuration['owner'] ?? null;
-		$owner     = is_string( $raw_owner ) && 0 === preg_match( '/[\x00-\x1F\x7F]/', $raw_owner )
-			? trim( $raw_owner, ' ' )
-			: '';
-
-		if ( 'fine-grained' === $kind && ! $this->is_owner( $owner ) ) {
-			// Core revalidates the closed reason and safe fixed copy.
-			throw new InvalidCredentialInput(
-				InvalidCredentialInput::INVALID_CONFIGURATION,
-				'Enter the GitHub user or organisation selected as the token\'s resource owner, not an email address.'
-			);
-		}
-		return array(
-			'label'         => $label,
-			'kind'          => $kind,
-			'configuration' => array( 'owner' => 'classic' === $kind ? '' : $owner ),
-			'secret'        => $secret,
-		);
+		return $this->policy->normalize_credential( $metadata, $secret );
 	}
 
 	public function validate_submitted_credential(
 		array $metadata,
 		#[\SensitiveParameter] string $secret
 	): void {
-		$kind = $metadata['kind'] ?? '';
-		if ( 'classic' === $kind && ! str_starts_with( $secret, 'ghp_' ) ) {
-			// Core revalidates the closed reason and safe fixed copy.
-			throw new InvalidCredentialInput(
-				InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH,
-				'This token does not look like a classic personal access token. Choose Fine-grained personal access token if it is a fine-grained token.'
-			);
-		}
-		if ( 'fine-grained' === $kind && ! str_starts_with( $secret, 'github_pat_' ) ) {
-			$message = str_starts_with( $secret, 'ghp_' )
-				? 'This token looks like a classic personal access token. Choose Classic personal access token or paste a fine-grained token.'
-				: 'This token does not look like a fine-grained personal access token. Choose Classic personal access token if it is a classic token.';
-			// Core revalidates the closed reason and one of two fixed safe messages.
-			throw new InvalidCredentialInput( InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH, $message );
-		}
-
-		$length = strlen( $secret );
-		if ( $length < self::MIN_TOKEN_BYTES
-			|| $length > self::MAX_TOKEN_BYTES
-			|| 1 !== preg_match( '/\A[A-Za-z0-9_]+\z/D', $secret )
-		) {
-			// Core revalidates the closed reason and safe fixed copy.
-			throw new InvalidCredentialInput(
-				InvalidCredentialInput::INVALID_SECRET_SHAPE,
-				'Enter a GitHub personal access token containing 40 to 255 letters, numbers, or underscores.'
-			);
-		}
+		$this->policy->validate_submitted_credential( $metadata, $secret );
 	}
 
 	public function get_constant_names(): array {
-		return array( self::TOKEN_CONSTANT );
+		return $this->policy->get_constant_names();
 	}
 
 	public function credential_from_constants( #[\SensitiveParameter] array $constants ): ?array {
-		$token = $constants[ self::TOKEN_CONSTANT ] ?? '';
-		if ( ! is_string( $token ) || '' === trim( $token ) ) {
-			return null;
-		}
-
-		return array(
-			'label'         => 'Deployment configuration',
-			'kind'          => 'classic',
-			'configuration' => array( 'owner' => '' ),
-			'secret'        => trim( $token ),
-		);
-	}
-
-	private function required_string( #[\SensitiveParameter] mixed $value, string $name ): string {
-		if ( ! is_string( $value ) || '' === trim( $value ) ) {
-			// Provider policy errors are mapped at the admin boundary.
-			throw new RuntimeException( $name . ' must be a non-empty string.' );
-		}
-
-		return trim( $value );
-	}
-
-	/**
-	 * @param array<string, mixed> $configuration
-	 * @param list<string> $allowed
-	 */
-	private function assert_only_keys( array $configuration, array $allowed ): void {
-		if ( array() !== array_diff( array_keys( $configuration ), $allowed ) ) {
-			throw new RuntimeException( 'GitHub credential configuration contains unsupported fields.' );
-		}
-	}
-
-	private function is_owner( string $owner ): bool {
-		return GitHubRepositoryIdentity::is_valid_owner( $owner );
+		return $this->policy->credential_from_constants( $constants );
 	}
 }

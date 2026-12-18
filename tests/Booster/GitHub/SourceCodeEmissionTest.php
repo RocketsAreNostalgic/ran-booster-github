@@ -5,19 +5,14 @@ declare(strict_types=1);
 namespace RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub;
 
 require_once __DIR__ . '/Support/RepositoryResolverWordPressFunctions.php';
-require_once dirname( __DIR__, 2 ) . '/Support/NeutralReleaseUpdaterFixtures.php';
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\BoosterGitHubProvider\V1\RepositoryBrowser;
 use RAN\BoosterGitHubProvider\V1\RepositoryResolverWpError;
-use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
-use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\NeutralReleaseUpdaterFixtures;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
 use RAN\RepositoryProvider\ProviderFailure;
 use RAN\RepositoryProvider\RepositoryBrowseRequest;
-use RAN\RepositoryProvider\RepositoryReference;
 use RuntimeException;
 
 final class SourceCodeEmissionTest extends TestCase {
@@ -120,69 +115,6 @@ final class SourceCodeEmissionTest extends TestCase {
 		$failure = $result->failure;
 		self::assertInstanceOf( ProviderFailure::class, $failure );
 		self::assertNull( $failure->source_code );
-	}
-
-	/** @return iterable<string, array{string}> */
-	public static function updater_failures(): iterable {
-		foreach ( array( 'rate_limited', 'credential_unavailable', 'repository_access_unavailable', 'operation_failed' ) as $code ) {
-			yield $code => array( $code );
-		}
-	}
-
-	#[DataProvider( 'updater_failures' )]
-	public function test_only_the_existing_listing_rate_limit_carrier_emits_an_updater_code( string $code ): void {
-		NeutralReleaseUpdaterFixtures::reset();
-		$provider = GitHubProvider::create(
-			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new class( $code ) {
-				public function __construct( private string $code ) {}
-
-				public function releases( mixed ...$arguments ): object {
-					unset( $arguments );
-					return new class( $this->code ) {
-						public function __construct( private string $code ) {}
-
-						/** @return array<string, mixed> */
-						public function list(): array {
-							return array(
-								'ok'             => false,
-								'code'           => $this->code,
-								'value'          => null,
-								'retry_after'    => 'rate_limited' === $this->code ? 30 : null,
-								'cleanup_status' => 'not_applicable',
-							);
-						}
-					};
-				}
-			}
-		);
-		try {
-			$provider->list_release_candidates( 'plugin', new RepositoryReference( 'owner/example', '42', false, null ), 'stable' );
-			self::fail( 'The rate limit was not reported.' );
-		} catch ( RuntimeException $exception ) {
-			$failure = ProviderFailure::carried( $exception );
-			if ( 'rate_limited' === $code ) {
-				self::assertInstanceOf( ProviderFailure::class, $failure );
-				self::assertSame( 'rate_limited', $failure->reason );
-				self::assertSame( 30, $failure->retry_after );
-				self::assertNull( $failure->http_status );
-				self::assertSame( 'release_updater.rate_limited', $failure->source_code );
-			} elseif ( 'credential_unavailable' === $code ) {
-				self::assertInstanceOf( ProviderFailure::class, $failure );
-				self::assertSame( 'credential_missing', $failure->reason );
-				self::assertNull( $failure->source_code );
-			} elseif ( 'repository_access_unavailable' === $code ) {
-				self::assertInstanceOf( ProviderFailure::class, $failure );
-				self::assertSame( 'repository_not_found_or_no_access', $failure->reason );
-				self::assertNull( $failure->source_code );
-			} else {
-				self::assertInstanceOf( ProviderFailure::class, $failure );
-				self::assertSame( 'transport_other', $failure->reason );
-				self::assertNull( $failure->http_status );
-				self::assertSame( 'release_updater.operation_failed', $failure->source_code );
-			}
-		}
 	}
 
 	private function assert_no_source_code( RuntimeException $exception ): void {

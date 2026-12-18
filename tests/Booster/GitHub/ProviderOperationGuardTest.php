@@ -164,7 +164,7 @@ final class ProviderOperationGuardTest extends TestCase {
 					},
 					$store
 				)
-				: GitHubProvider::create( $store, new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), new \stdClass() );
+				: GitHubProvider::create( $store, new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
 			self::assertInstanceOf( GitHubProvider::class, $provider );
 
 			$archive = $provider->prepare_archive(
@@ -201,7 +201,7 @@ final class ProviderOperationGuardTest extends TestCase {
 			)
 		);
 		$store    = new RepositoryResolverSecretsStub( array( 'public-profile' => $token ) );
-		$provider = GitHubProvider::create( $store, new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), new \stdClass() );
+		$provider = GitHubProvider::create( $store, new EmptyAuthenticatedWebhookDeliveryEvidenceReader() );
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		$anonymous = $provider->prepare_archive(
 			new ArchiveRequest( new RepositoryReference( 'owner/example', '42', false, null ), 'main' )
@@ -209,16 +209,19 @@ final class ProviderOperationGuardTest extends TestCase {
 		self::assertInstanceOf( AuthenticatedPreparedArchive::class, $anonymous );
 		try {
 			self::assertSame( array(), $store->lookups );
-			$authorizer_method = new \ReflectionMethod( GitHubProvider::class, 'archive_authorizer' );
-			self::assertNull( $authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '42', false, null ) ) );
+			self::assertNull( $anonymous->reserve_download_retry( static fn (): bool => true ) );
 		} finally {
 			$anonymous->cleanup();
 		}
 
 		// Public repository with a missing explicit credential fails closed rather than downgrading to anonymous.
-		$this->expectException( RuntimeException::class );
-		$this->expectExceptionMessage( 'The selected GitHub credential is not configured.' );
-		$authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '42', false, 'missing-profile' ) );
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array() );
+		try {
+			$provider->prepare_archive( new ArchiveRequest( new RepositoryReference( 'owner/example', '42', false, 'missing-profile' ), 'main' ) );
+			self::fail( 'Public repository with missing explicit credential must fail closed.' );
+		} catch ( \RAN\RepositoryProvider\ProviderRequestFailed $failure ) {
+			self::assertSame( 'credential_missing', $failure->failure->reason );
+		}
 	}
 
 	#[DataProvider( 'default_credential_identities' )]
@@ -282,7 +285,7 @@ final class ProviderOperationGuardTest extends TestCase {
 		yield 'historical-sole-file' => array( 'saved-profile', true );
 	}
 
-	public function test_release_token_supplier_binds_first_default_identity_without_eager_read(): void {
+	public function test_release_download_authorizer_pins_first_default_identity_without_substitution(): void {
 		$lookups = array();
 		$store   = $this->createMock( ProviderCredentialStore::class );
 		$store->method( 'credential_material' )->willReturnCallback(
@@ -295,39 +298,12 @@ final class ProviderOperationGuardTest extends TestCase {
 			}
 		);
 		$provider = $this->provider( static fn (): bool => true, $store );
-		$method   = new \ReflectionMethod( GitHubProvider::class, 'release_access_token' );
+		$method   = new \ReflectionMethod( GitHubProvider::class, 'release_download_authorizer' );
 		$supplier = $method->invoke( $provider, new RepositoryReference( 'owner/example', '42', true, null ) );
 		self::assertInstanceOf( \Closure::class, $supplier );
-		self::assertSame( array(), $lookups );
-		$supplier();
-		$supplier();
+		$headers = $supplier( 'https://api.github.com/repos/owner/example/releases/assets/10' );
+		self::assertSame( array( 'Authorization' => 'Bearer synthetic-material' ), $headers );
 		self::assertSame( array( null, 'original' ), $lookups );
-	}
-
-	public function test_guarded_factory_refuses_old_registrar(): void {
-		$this->expectExceptionMessage( 'The guarded release registrar is incompatible.' );
-		GitHubProvider::create( new RepositoryResolverSecretsStub(), new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), new \stdClass(), operation_guard: static fn (): bool => true );
-	}
-
-	public function test_native_callbacks_are_forwarded_unchanged_to_guarded_registrar(): void {
-		$guard     = static fn (): bool => true;
-		$begin     = static fn (): string => 'owner-tag';
-		$complete  = static function (): void {};
-		$registrar = new class() {
-			/** @var list<callable> */
-			public array $received = array();
-			public function with_operation_guard( callable $guard ): object {
-				$this->received[] = $guard;
-				return $this;
-			}
-			public function with_native_mutation_callbacks( callable $begin, callable $complete ): object {
-				$this->received[] = $begin;
-				$this->received[] = $complete;
-				return $this;
-			}
-		};
-		GitHubProvider::create( new RepositoryResolverSecretsStub(), new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), $registrar, operation_guard: $guard, native_mutation_begin: $begin, native_mutation_complete: $complete );
-		self::assertSame( array( $guard, $begin, $complete ), $registrar->received );
 	}
 
 	public function test_historical_commit_is_resolved_exactly_again_before_mutation_without_branch_head(): void {
@@ -501,23 +477,14 @@ final class ProviderOperationGuardTest extends TestCase {
 		}
 		self::assertSame( array(), \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 
-		try {
-			$provider->acquire_release_one_shot( 'plugin', $reference, '42', 'v1.2.3', 'stable' );
-			self::fail( 'Unavailable selection must refuse one-shot acquisition before filesystem or registrar access.' );
-		} catch ( RuntimeException $failure ) {
-			self::assertSame( 'GitHub provider operation is unavailable.', $failure->getMessage() );
-			self::assertSame( 0, $failure->getCode() );
-		}
-
-		// All release methods enforce the upfront operation guard without collapsing to HTTP 503.
+		// All API 17 release methods enforce the upfront operation guard without collapsing to HTTP 503.
 		foreach ( array(
-			'list'    => static fn ( GitHubProvider $target ): mixed => $target->list_release_candidates( 'plugin', $reference, 'stable' ),
-			'inspect' => static fn ( GitHubProvider $target ): mixed => $target->inspect_release( 'plugin', $reference, '42', 'v1.2.3', 'stable' ),
-			'acquire' => static fn ( GitHubProvider $target ): mixed => $target->acquire_release( 'plugin', $reference, '42', 'v1.2.3', 'v2:' . str_repeat( 'a', 64 ), 'stable' ),
+			'list'    => static fn ( GitHubProvider $target ): mixed => $target->list_releases( $reference ),
+			'resolve' => static fn ( GitHubProvider $target ): mixed => $target->resolve_release( $reference, '42', 'v1.2.3' ),
 		) as $name => $call ) {
 			try {
 				$call( $provider );
-				self::fail( 'Unavailable selection must refuse ' . $name . ' before filesystem or registrar access.' );
+				self::fail( 'Unavailable selection must refuse ' . $name . ' before HTTP access.' );
 			} catch ( RuntimeException $failure ) {
 				self::assertSame( 'GitHub provider operation is unavailable.', $failure->getMessage(), $name );
 				self::assertSame( 0, $failure->getCode(), $name );
@@ -628,14 +595,7 @@ final class ProviderOperationGuardTest extends TestCase {
 	}
 
 	private function provider( callable $guard, ?ProviderCredentialStore $store = null ): GitHubProvider {
-		$registrar = new class() {
-			public ?\Closure $guard = null;
-			public function with_operation_guard( callable $guard ): object {
-				$this->guard = \Closure::fromCallable( $guard );
-				return $this;
-			}
-		};
-		$provider  = GitHubProvider::create( $store ?? new RepositoryResolverSecretsStub(), new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), $registrar, operation_guard: $guard );
+		$provider = GitHubProvider::create( $store ?? new RepositoryResolverSecretsStub(), new EmptyAuthenticatedWebhookDeliveryEvidenceReader(), $guard );
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 		return $provider;
 	}

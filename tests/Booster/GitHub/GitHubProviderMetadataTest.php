@@ -199,8 +199,7 @@ final class GitHubProviderMetadataTest extends TestCase {
 	private function provider(): GitHubProvider {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );

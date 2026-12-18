@@ -115,8 +115,7 @@ final class GitHubProviderWebhookManagementTest extends TestCase {
 		};
 		$provider = GitHubProvider::create(
 			$store,
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 
@@ -163,8 +162,7 @@ final class GitHubProviderWebhookManagementTest extends TestCase {
 	private function provider( RepositoryResolverSecretsStub $store ): GitHubProvider {
 		$provider = GitHubProvider::create(
 			$store,
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 

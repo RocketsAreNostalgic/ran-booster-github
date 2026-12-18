@@ -77,8 +77,7 @@ final class InputValidationHardeningTest extends TestCase {
 	public function test_expected_update_uri_settings_url_and_webhook_client_reject_dot_segments_and_newlines(): void {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 
@@ -138,8 +137,7 @@ final class InputValidationHardeningTest extends TestCase {
 		$sha_with_newline = self::VALID_SHA . "\n";
 		$provider         = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 
@@ -153,7 +151,7 @@ final class InputValidationHardeningTest extends TestCase {
 			);
 			self::fail( 'Expected trailing newline in commit SHA to be rejected by prepare_archive().' );
 		} catch ( RuntimeException $exception ) {
-			self::assertSame( 'The GitHub deployment event does not contain a valid commit.', $exception->getMessage() );
+			self::assertSame( 'The deployment event does not contain a valid commit.', $exception->getMessage() );
 		}
 
 		$browser = new RepositoryBrowser( new RepositoryResolverSecretsStub() );

@@ -1,6 +1,6 @@
 # RAN Booster GitHub Provider
 
-> Requires Provider API 16 / Add-on API 18 (`RepositoryWebhookLifecycle` v4). CI pins Core (`7a203ed0ae560de278d18cdf7e86d03f626a5ef6`, `beta.55` Strategy X certification) for the API 16 / v4 contract definitions; in-plugin release-workflow assistance is retired in favour of Core's standalone tag-triggered workflow snippet (`RocketsAreNostalgic/ran-booster#1252`).
+> Requires Provider API 17 (`RepositoryReleaseSupport` + `RepositoryWebhookLifecycle` v4). CI pins Core (`a5ba4baa8e713b9dccb1eabd1157ab4d657573a5`, API 17 Strategy X certification) for the Provider API 17 / v4 contract definitions; in-plugin release-workflow assistance is retired in favour of Core's standalone tag-triggered workflow snippet (`RocketsAreNostalgic/ran-booster#1252`).
 
 `ran/booster-github-provider` is the first-party GitHub implementation for
 [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster). It is a
@@ -11,9 +11,9 @@ its runtime archive; they do not install or activate this package separately.
 ## What it provides
 
 The Provider resolves and browses GitHub repositories, prepares archives,
-validates credentials, normalizes and manages webhooks, and supplies diagnostics.
-It also lists, inspects and acquires GitHub releases and composes native update
-targets.
+validates credentials, normalizes and manages webhooks, supplies diagnostics,
+and lists and resolves GitHub releases for Booster Core's shared release
+custody and update pipeline.
 
 Booster supplies the public provider contracts and owns registration, credential
 custody, policy, deployment orchestration and administrator screens. This package
@@ -33,35 +33,15 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 | --- | --- |
 | PHP | `^8.3` |
 | WordPress host | WordPress 7.0+ through a compatible Booster host |
-| Outer Provider API | Exactly `16`; not compatible with API 15 or earlier |
+| Outer Provider API | Exactly `17`; not compatible with API 16 or earlier |
 | Webhook lifecycle capability | Stateless `RepositoryWebhookLifecycle` (`repository-webhook-management/4`) |
-| Shared repository paths | `ran/updater-support ^1.0.0-beta.12`, locked beta.13 |
-| Release updater | `ran/wp-release-updater ^1.0.0-beta.29`, locked beta.31 / runtime protocol 12 |
+| Shared repository paths | `ran/updater-support ^1.0.0-beta.12`, locked `beta.16` |
+| Release custody & updater | Owned by Booster Core (`ran/wp-release-updater` Protocol 13); this library has no direct `ran/wp-release-updater` dependency |
 
-The package version, `V1` PHP namespace, outer Provider API and updater runtime
-protocol are separate contracts.
+The package version, `V1` PHP namespace, and outer Provider API are separate
+contracts. Do not infer host compatibility from matching version numbers.
 
-The host and Provider must resolve the same released updater dependency. Composer
-installs that shared dependency once; the host supplies its bootstrap registrar.
-Other plugins or themes may bundle physical updater copies, whose runtime
-selection belongs to the updater. Copies of an older runtime protocol cannot share
-an active runtime and fail closed; upgrading this package alone does not qualify
-the host's installed composition.
-Do not infer host compatibility from matching version numbers.
-
-The dependency floors remain compatible with the certified host's pins. Native
-target status delegates to Core's
-`RepositoryReleaseNativeTargetStatus::from_broker_status()` factory (available
-from certified Core `7a203ed0` / `beta.55`, not earlier `beta.51`–`beta.53` hosts) and
-requires the full 11-field broker status payload, including nullable/array
-`last_native_outcome`, without consuming the outcome; optional positive integer
-`next_check` timestamps are forwarded when provided, and registration, refresh,
-and status failures are retained as screened closed `github_updater_*` codes. The
-package lock's protocol-12 qualification does not mean the certified host or
-Example consumer resolves that runtime; each retains its own locked dependency
-composition.
-
-**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 16 / v4 contract definitions against Core (`7a203ed0`, `beta.55` Strategy X certification), as named in the `host-contract` job in [CI](.github/workflows/ci.yml). Earlier API 15 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
+**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 17 / v4 contract definitions against Core (`a5ba4baa8e71`, API 17 Strategy X certification), as named in the `host-contract` job in [CI](.github/workflows/ci.yml). Earlier API 16 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
 
 This is prerelease software. Pin an immutable release and retain the consuming
 application's lockfile. Public contracts and prerelease persistence formats can
@@ -109,12 +89,13 @@ files inside an installed Booster bundle or register a second bundled Provider.
 
 The public factory is
 [`GitHubProvider::create()`](src/GitHubProvider.php); its constructor is private.
-It returns the host's `RepositoryProvider` contract. The factory accepts a
-provider-scoped credential store, authenticated webhook-delivery evidence,
-a compatible release-updater registrar, and an optional artifact-limit callable.
+It returns the host's `RepositoryProvider` contract. The factory accepts four
+inputs: a provider-scoped credential store, authenticated webhook-delivery
+evidence, an optional operation-guard callable, and an optional artifact-limit
+callable.
 
-The following is the factory portion of a host composition, with `$registrar`
-already supplied by that composition. It is not a standalone plugin bootstrap:
+The following is the factory portion of a host composition. It is not a
+standalone plugin bootstrap:
 
 ```php
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
@@ -127,12 +108,12 @@ $factory = static function (
     ProviderCredentialStore $credentials,
     AuthenticatedWebhookDeliveryEvidenceReader $delivery_evidence,
     ProviderRegistrationContext $registration_context
-) use ( $registrar ): RepositoryProvider {
+): RepositoryProvider {
     return GitHubProvider::create(
         $credentials,
         $delivery_evidence,
-        $registrar,
-        static fn (): int => $registration_context->maximum_artifact_bytes()
+        $registration_context->operation_allowed( ... ),
+        $registration_context->maximum_artifact_bytes( ... )
     );
 };
 ```
@@ -142,17 +123,15 @@ The host supplies these capabilities deliberately:
 - `ProviderCredentialStore` and `AuthenticatedWebhookDeliveryEvidenceReader`
   are bound to the registered provider code; neither offers an arbitrary
   provider selector.
-- `ProviderRegistrationContext` supplies the host-resolved artifact-size policy.
-  Forward its callable lazily as above so operations use host policy; the
-  context is not a service locator.
-- `$registrar` is the compatible object obtained through the package-owned
-  release updater's `bootstrap.php`, exposing `plugin()`, `theme()` and
-  `releases()`. It is not the Provider registry or the whole Booster container.
+- `ProviderRegistrationContext` supplies fresh operation-level authorization
+  (`operation_allowed()`) and the host-resolved artifact-size policy
+  (`maximum_artifact_bytes()`). Forward both callables lazily as above so
+  operations use live host policy; the context is not a service locator.
 
 Booster registers the returned aggregate as `gh` with
 `ProviderRegistry::register_with_credential_store( 'gh', $factory )` before firing
 `ran_booster_register_providers`, then seals the registry. An external
-composition must check the exact API-16 marker and supported runtime mode before
+composition must check the exact API-17 marker and supported runtime mode before
 loading the implementation. Ordinary Booster already owns `gh`: trying to
 register it again is rejected before the second factory receives credentials.
 The [Example plugin](https://github.com/RocketsAreNostalgic/ran-booster-github-example)
@@ -173,13 +152,14 @@ callback bound to that exact immutable metadata object. The callback contributes
 only when Core supplies the same object as the optional ownership argument; it
 does not read credentials, inspect selection, contact GitHub, or write state.
 Construction does not otherwise register operational hooks, activate a plugin,
-bootstrap the updater or fetch GitHub data. The host supplies an already
-composed registrar; construction merely stores it and the lazy policy callable.
+or fetch GitHub data; it stores only the injected contracts and lazy policy
+callables.
 
 Registration and later capability calls are separate lifecycle steps. Explicit
-operations may read credentials, make network requests or register native update
-handling. Passive construction is not a promise that all provider methods are
-side-effect free. Core retains orchestration and final mutation authority.
+operations may read credentials or make network requests. Passive construction
+is not a promise that all provider methods are side-effect free. Core retains
+orchestration, release custody, native update registration, and final mutation
+authority.
 
 ## Support and contributing
 
@@ -243,8 +223,7 @@ Transport failures carry `wp_http.` followed by the original string from
 `WP_Error::get_error_code()` in `ProviderFailure::source_code`.
 This origin identifies WordPress's HTTP layer: a filter or another plugin can
 supply that error code. It does not establish that WordPress core authored it.
-Release-updater rate-limit, operational/runtime, and domain rejection carriers similarly report
-`release_updater.<code_or_reason>` from the validated updater failure envelope.
+GitHub SAML SSO 403 challenges carry `github.sso_required`.
 
 Core screens each whole reference, including its origin, without changing its
 spelling. Its 64-byte limit includes the origin. Rejected, non-string and
@@ -254,18 +233,23 @@ The reference never changes the closed failure reason, legacy code, retry facts
 or wording. Other HTTP-status and local failures keep an absent source code;
 GitHub messages, headers, bodies and exception codes do not supply one.
 
-Release listings forward `search_exhausted` and the diagnostics report unchanged
-when the updater supplies both fields. Core owns normalization and screening.
-Inspection and acquisition also forward every independent bounded updater rejection
-reason in check order via `RepositoryReleaseRejected`, while operational/transport
-release failures carry `ProviderFailure` via `ProviderRequestFailed`.
+Release listings return bounded candidate metadata, `search_exhausted`,
+conditional validation headers, and rate-limit facts for Core's Protocol 13
+custody layer. `resolve_release()` verifies repository identity, release
+metadata, ZIP asset rules, and exact commit resolution, returning Hop-1
+download descriptors (`Accept: application/octet-stream` and a fresh on-demand
+`authorize` closure for private repositories) while Core owns archive download,
+verification, inspection, and installation. Domain release rejections carry
+every independent bounded reason in check order via `RepositoryReleaseRejected`,
+while operational/transport release failures carry `ProviderFailure` via
+`ProviderRequestFailed`.
 
-Provider API 16 and stateless `RepositoryWebhookLifecycle`
-(`repository-webhook-management/4`) replace earlier API 15 and API 14 / webhook v3
+Provider API 17 and stateless `RepositoryWebhookLifecycle`
+(`repository-webhook-management/4`) replace earlier API 16 and API 14 / webhook v3
 contracts, and in-plugin release-workflow assistance (`RepositoryReleaseWorkflowManagementV3`/`V4`)
-is retired. Core owns webhook installation storage, durable activity history and
-replacement selection (`ProviderRegistry::supersede_github`); `GitHubProvider::create()`
-keeps passive construction and guarded operation lifetime.
+is retired. Core owns webhook installation storage, durable activity history,
+release custody, and replacement selection (`ProviderRegistry::supersede_github`);
+`GitHubProvider::create()` keeps passive construction and guarded operation lifetime.
 
 `ProviderMetadata::archive_api_version` is 2. A selected commit must be a canonical
 lowercase 40-character GitHub SHA. The provider rechecks repository identity, current

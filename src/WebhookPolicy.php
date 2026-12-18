@@ -1,77 +1,67 @@
 <?php
+/**
+ * GitHub webhook secret normalization and repository/owner scope authorization policy.
+ *
+ * @package RAN\BoosterGitHubProvider
+ */
 
 declare(strict_types=1);
 
 namespace RAN\BoosterGitHubProvider\V1;
 
-use RAN\RepositoryProvider\InvalidWebhookInput;
 use RAN\RepositoryProvider\ProviderCode;
 use RAN\RepositoryProvider\ProviderWebhookPolicy;
 use RAN\RepositoryProvider\SignedWebhookVerification;
+use RAN\RepositoryProvider\Support\StandardWebhookPolicy;
 use RuntimeException;
 
 /**
- * GitHub webhook secret normalization and repository/owner scope authorization policy.
+ * GitHub webhook policy delegating shared secret normalization, scope matching, and authorization to StandardWebhookPolicy.
  */
 final readonly class WebhookPolicy implements ProviderWebhookPolicy {
 
-	public function get_provider(): ProviderCode {
-		return ProviderCode::parse( 'gh' );
-	}
+	private StandardWebhookPolicy $policy;
 
-	public function get_retained_headers(): array {
-		return array( 'x-github-event', 'x-github-delivery', 'x-hub-signature-256' );
-	}
+	public function __construct() {
+		$this->policy = new StandardWebhookPolicy(
+			ProviderCode::parse( 'gh' ),
+			array( 'x-github-event', 'x-github-delivery' ),
+			'x-hub-signature-256',
+			GitHubRepositoryIdentity::is_valid_repository( ... ),
+			GitHubRepositoryIdentity::is_valid_owner( ... ),
+			static function ( string $locator ): string {
+				$encoded = GitHubRepositoryIdentity::encode_repository( $locator );
+				if ( null === $encoded ) {
+					throw new RuntimeException( 'GitHub repository names must use the owner/repository form.' );
+				}
 
-	public function get_signature_header(): string {
-		return 'x-hub-signature-256';
-	}
-
-	public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
-		$label        = $this->required_string( $metadata['label'] ?? null, 'Webhook secret label' );
-		$scope        = $this->required_string( $metadata['scope'] ?? null, 'Webhook secret scope' );
-		$raw_target   = $metadata['target'] ?? null;
-		$has_control  = is_string( $raw_target ) && 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_target );
-		$target       = is_string( $raw_target ) && ! $has_control
-			? trim( $raw_target, ' /' )
-			: '';
-		$secret       = $this->required_secret( $secret );
-		$authority_id = isset( $metadata['authority_id'] ) && is_string( $metadata['authority_id'] )
-			? trim( $metadata['authority_id'] )
-			: '';
-
-		if ( ! in_array( $scope, array( 'owner', 'repository' ), true ) ) {
-			throw new RuntimeException( 'Webhook secret scope is not supported by this provider.' );
-		}
-
-		if ( 'owner' === $scope && ! $this->is_owner( $target ) ) {
-			// Closed reason maps to fixed administrator-safe copy.
-			throw new InvalidWebhookInput( InvalidWebhookInput::INVALID_TARGET );
-		} elseif ( 'repository' === $scope && ! $this->is_repository( $target ) ) {
-			// Closed reason maps to fixed administrator-safe copy.
-			throw new InvalidWebhookInput( InvalidWebhookInput::INVALID_TARGET );
-		}
-		if ( 'owner' === $scope ) {
-			$authority_id = '';
-		} elseif ( '' === $authority_id || strlen( $authority_id ) > 191 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $authority_id ) ) {
-			throw new RuntimeException( 'Repository-scoped webhook secrets require a stable repository identity.' );
-		}
-
-		return array(
-			'label'        => $label,
-			'scope'        => $scope,
-			'target'       => $target,
-			'authority_id' => $authority_id,
-			'secret'       => $secret,
+				return 'https://github.com/' . $encoded . '/settings/hooks';
+			}
 		);
 	}
 
-	public function get_constant_names(): array {
-		return array();
+	public function get_provider(): ProviderCode {
+		return $this->policy->get_provider();
 	}
 
-	public function webhook_from_constants( array $constants ): ?array {
-		return null;
+	public function get_retained_headers(): array {
+		return $this->policy->get_retained_headers();
+	}
+
+	public function get_signature_header(): string {
+		return $this->policy->get_signature_header();
+	}
+
+	public function normalize_webhook( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+		return $this->policy->normalize_webhook( $metadata, $secret );
+	}
+
+	public function get_constant_names(): array {
+		return $this->policy->get_constant_names();
+	}
+
+	public function webhook_from_constants( #[\SensitiveParameter] array $constants ): ?array {
+		return $this->policy->webhook_from_constants( $constants );
 	}
 
 	public function authorize_webhook(
@@ -79,75 +69,19 @@ final readonly class WebhookPolicy implements ProviderWebhookPolicy {
 		string $repository_authority_id,
 		string $repository
 	): bool {
-		if ( '' === $repository_authority_id || ! $verification->get_provider()->equals( $this->get_provider() ) ) {
-			return false;
-		}
-
-		$repository = strtolower( trim( $repository, '/' ) );
-		if ( ! GitHubRepositoryIdentity::is_valid_repository( $repository ) ) {
-			return false;
-		}
-		$owner = explode( '/', $repository, 2 )[0];
-		foreach ( $verification->get_profiles() as $profile ) {
-			$scope  = strtolower( trim( $profile['scope'] ) );
-			$target = strtolower( trim( $profile['target'], " \t\n\r\0\x0B/" ) );
-			if ( ( 'owner' === $scope && '' !== $target && $target === $owner )
-				|| ( 'repository' === $scope
-					&& '' !== $profile['authority_id']
-					&& hash_equals( $profile['authority_id'], $repository_authority_id ) )
-			) {
-				return true;
-			}
-		}
-
-		return false;
+		return $this->policy->authorize_webhook( $verification, $repository_authority_id, $repository );
 	}
 
 	public function repository_target_matches( string $target, string $repository_locator ): bool {
-		return 0 === strcasecmp( trim( $target, '/' ), trim( $repository_locator, '/' ) );
+		return $this->policy->repository_target_matches( $target, $repository_locator );
 	}
 
 	public function repository_webhook_settings_url( string $locator ): string {
-		$encoded = GitHubRepositoryIdentity::encode_repository( $locator );
-		if ( null === $encoded ) {
+		$url = $this->policy->repository_webhook_settings_url( $locator );
+		if ( null === $url ) {
 			throw new RuntimeException( 'GitHub repository names must use the owner/repository form.' );
 		}
 
-		return 'https://github.com/' . $encoded . '/settings/hooks';
-	}
-
-	private function assert_secret( #[\SensitiveParameter] string $secret ): void {
-		if ( strlen( $secret ) < 32 || strlen( $secret ) > 512 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $secret ) ) {
-			// Closed reason maps to fixed administrator-safe copy.
-			throw new InvalidWebhookInput( InvalidWebhookInput::INVALID_SECRET );
-		}
-	}
-
-	private function required_secret( #[\SensitiveParameter] mixed $secret ): string {
-		if ( ! is_string( $secret ) ) {
-			// Closed reason maps to fixed administrator-safe copy.
-			throw new InvalidWebhookInput( InvalidWebhookInput::INVALID_SECRET );
-		}
-
-		$this->assert_secret( $secret );
-
-		return $secret;
-	}
-
-	private function required_string( mixed $value, string $name ): string {
-		if ( ! is_string( $value ) || '' === trim( $value ) ) {
-			// Provider policy errors are mapped at the admin boundary.
-			throw new RuntimeException( $name . ' must be a non-empty string.' );
-		}
-
-		return trim( $value );
-	}
-
-	private function is_owner( string $owner ): bool {
-		return GitHubRepositoryIdentity::is_valid_owner( $owner );
-	}
-
-	private function is_repository( string $repository ): bool {
-		return GitHubRepositoryIdentity::is_valid_repository( $repository );
+		return $url;
 	}
 }

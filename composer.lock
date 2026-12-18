@@ -4,20 +4,20 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "f12ed732d787336a7cdbf054e4e1a120",
+    "content-hash": "3a88ce171f87318f9541a2c97be1599e",
     "packages": [
         {
             "name": "ran/updater-support",
-            "version": "v1.0.0-beta.13",
+            "version": "v1.0.0-beta.16",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "1ba3df194fc680dcaa13748c6a906f170e4abc51"
+                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/1ba3df194fc680dcaa13748c6a906f170e4abc51",
-                "reference": "1ba3df194fc680dcaa13748c6a906f170e4abc51",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
+                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
                 "shasum": ""
             },
             "require": {
@@ -115,110 +115,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-12T09:17:09+00:00"
-        },
-        {
-            "name": "ran/wp-release-updater",
-            "version": "v1.0.0-beta.31",
-            "source": {
-                "type": "git",
-                "url": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater.git",
-                "reference": "37202bf03e20ba74a5280449b60689adcb64331c"
-            },
-            "dist": {
-                "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-wp-release-updater/zipball/37202bf03e20ba74a5280449b60689adcb64331c",
-                "reference": "37202bf03e20ba74a5280449b60689adcb64331c",
-                "shasum": ""
-            },
-            "require": {
-                "ext-hash": "*",
-                "ext-json": "*",
-                "ext-zip": "*",
-                "php": "^8.2"
-            },
-            "require-dev": {
-                "phpcompatibility/php-compatibility": "10.0.0-alpha2",
-                "phpcompatibility/phpcompatibility-paragonie": "2.0.0-alpha2",
-                "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
-                "phpstan/phpstan": "^2.1",
-                "phpunit/phpunit": "^11.0",
-                "ran/coding-standards": "^1.0",
-                "ran/updater-support": "1.0.0-beta.14",
-                "szepeviktor/phpstan-wordpress": "^2.0"
-            },
-            "type": "library",
-            "autoload-dev": {
-                "psr-4": {
-                    "RAN\\WPReleaseUpdater\\V1\\Tests\\": "tests/"
-                }
-            },
-            "scripts": {
-                "check": [
-                    "@validate:strict",
-                    "@check:updater-support",
-                    "@audit:composer",
-                    "@lint:syntax",
-                    "@standards",
-                    "@analyze",
-                    "@test"
-                ],
-                "analyze": [
-                    "phpstan analyse --configuration=phpstan.neon --no-progress --memory-limit=1G",
-                    "phpstan analyse --configuration=phpstan-tools.neon --no-progress --memory-limit=1G",
-                    "php scripts/analyze-tests.php"
-                ],
-                "audit:composer": [
-                    "composer audit --locked --no-interaction"
-                ],
-                "standards:fix": [
-                    "phpcbf --standard=.phpcs.xml --report=summary"
-                ],
-                "standards": [
-                    "phpcs --standard=.phpcs.xml --report=summary"
-                ],
-                "lint:syntax": [
-                    "php scripts/lint-php.php"
-                ],
-                "test": [
-                    "@test:unit",
-                    "@test:no-dev-consumer"
-                ],
-                "test:unit": [
-                    "phpunit --configuration phpunit.xml --fail-on-deprecation --fail-on-phpunit-deprecation"
-                ],
-                "test:no-dev-consumer": [
-                    "php tests/Integration/no-dev-consumer.php"
-                ],
-                "test:wordpress-integration": [
-                    "@php tests/Integration/wordpress-integration.php"
-                ],
-                "test:wordpress-automatic-example": [
-                    "@php tests/Integration/wordpress-integration.php --scenario=automatic-example"
-                ],
-                "test:wordpress-bulk": [
-                    "php tests/Integration/wordpress-native-mixed-bulk-proof.php"
-                ],
-                "validate:strict": [
-                    "composer validate --strict --no-check-publish"
-                ],
-                "sync:updater-support": [
-                    "php scripts/sync-updater-support.php"
-                ],
-                "check:updater-support": [
-                    "php scripts/sync-updater-support.php --check"
-                ]
-            },
-            "license": [
-                "GPL-2.0-or-later"
-            ],
-            "description": "Provider-neutral release update integration for WordPress plugins and themes.",
-            "support": {
-                "issues": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater/issues",
-                "security": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater/security/advisories/new",
-                "source": "https://github.com/RocketsAreNostalgic/ran-wp-release-updater"
-            },
-            "time": "2026-12-16T12:38:42+00:00"
+            "time": "2026-12-18T00:38:55+00:00"
         }
     ],
     "packages-dev": [
@@ -1561,6 +1458,10 @@
             ],
             "description": "Shared PHP and WordPress coding standards for Rockets Are Nostalgic projects.",
             "homepage": "https://github.com/RocketsAreNostalgic/ran-coding-standards",
+            "support": {
+                "source": "https://github.com/RocketsAreNostalgic/ran-coding-standards/tree/v1.0.1",
+                "issues": "https://github.com/RocketsAreNostalgic/ran-coding-standards/issues"
+            },
             "time": "2026-10-03T20:17:13+00:00"
         },
         {
@@ -2866,8 +2767,7 @@
         "phpcompatibility/php-compatibility": 15,
         "phpcompatibility/phpcompatibility-paragonie": 15,
         "phpcompatibility/phpcompatibility-wp": 15,
-        "ran/updater-support": 10,
-        "ran/wp-release-updater": 10
+        "ran/updater-support": 10
     },
     "prefer-stable": false,
     "prefer-lowest": false,
