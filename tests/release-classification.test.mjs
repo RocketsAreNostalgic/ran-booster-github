@@ -217,7 +217,7 @@ test("CLI admits Release Please PACKAGE_VERSION bump in src/GitHubProvider.php b
     git(root, ["commit", "-m", "chore: base"]);
     const baseSha = git(root, ["rev-parse", "HEAD"]);
 
-    // Pure Release Please bump matching manifest passes with chore(main): release title.
+    // Verified Release Please PR with matching title and manifest passes without driving another release.
     writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.40" });
     writeFileSync(join(root, "src", "GitHubProvider.php"), bumpedProvider);
     git(root, ["add", "."]);
@@ -228,11 +228,39 @@ test("CLI admits Release Please PACKAGE_VERSION bump in src/GitHubProvider.php b
         RAN_RELEASE_BASE_SHA: baseSha,
         RAN_RELEASE_HEAD_SHA: cleanBumpSha,
         RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.40",
+        RAN_RELEASE_PLEASE_PR: "true",
       }),
       { required: false, classification: null },
     );
 
-    // Mismatched manifest fails closed on chore title.
+    // Ordinary PR (RAN_RELEASE_PLEASE_PR unset or false) fails closed even if manifest and PACKAGE_VERSION match.
+    for (const ordinaryEnv of [
+      { RAN_RELEASE_PR_TITLE: "chore: bump version" },
+      { RAN_RELEASE_PR_TITLE: "docs: bump version", RAN_RELEASE_PLEASE_PR: "false" },
+      { RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.40", RAN_RELEASE_PLEASE_PR: "false" },
+    ]) {
+      assert.throws(
+        () => runCli(root, {
+          RAN_RELEASE_BASE_SHA: baseSha,
+          RAN_RELEASE_HEAD_SHA: cleanBumpSha,
+          ...ordinaryEnv,
+        }),
+        /release-significant provider changes require/,
+      );
+    }
+
+    // Even when RAN_RELEASE_PLEASE_PR is true, a non-release title fails closed.
+    assert.throws(
+      () => runCli(root, {
+        RAN_RELEASE_BASE_SHA: baseSha,
+        RAN_RELEASE_HEAD_SHA: cleanBumpSha,
+        RAN_RELEASE_PR_TITLE: "chore: unexpected title",
+        RAN_RELEASE_PLEASE_PR: "true",
+      }),
+      /release-significant provider changes require/,
+    );
+
+    // Mismatched manifest fails closed on chore title even for Release Please PRs.
     writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.41" });
     git(root, ["add", ".release-please-manifest.json"]);
     git(root, ["commit", "-m", "chore: mismatch manifest"]);
@@ -242,11 +270,12 @@ test("CLI admits Release Please PACKAGE_VERSION bump in src/GitHubProvider.php b
         RAN_RELEASE_BASE_SHA: baseSha,
         RAN_RELEASE_HEAD_SHA: mismatchSha,
         RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.41",
+        RAN_RELEASE_PLEASE_PR: "true",
       }),
       /release-significant provider changes require/,
     );
 
-    // Any extra code edit alongside version bump fails closed on chore title.
+    // Any extra code edit alongside version bump fails closed even for Release Please PRs.
     writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.40" });
     writeFileSync(join(root, "src", "GitHubProvider.php"), dirtyProvider);
     git(root, ["add", "."]);
@@ -257,6 +286,7 @@ test("CLI admits Release Please PACKAGE_VERSION bump in src/GitHubProvider.php b
         RAN_RELEASE_BASE_SHA: baseSha,
         RAN_RELEASE_HEAD_SHA: dirtySha,
         RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.40",
+        RAN_RELEASE_PLEASE_PR: "true",
       }),
       /release-significant provider changes require/,
     );

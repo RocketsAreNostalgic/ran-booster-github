@@ -35,6 +35,10 @@ test("canonical CI authenticates shared exact-head candidate dispatch", () => {
   assert.match(ciWorkflow, /steps\.dispatch-pr\.outputs\.base_sha/);
   assert.match(ciWorkflow, /steps\.dispatch-pr\.outputs\.head_sha/);
   assert.match(ciWorkflow, /steps\.dispatch-pr\.outputs\.title/);
+  assert.match(
+    ciWorkflow,
+    /RAN_RELEASE_PLEASE_PR: \$\{\{ github\.event_name == 'workflow_dispatch' \|\| \(github\.event_name == 'pull_request' && github\.event\.pull_request\.user\.login == 'github-actions\[bot\]' && github\.event\.pull_request\.base\.ref == 'main' && github\.event\.pull_request\.base\.repo\.full_name == github\.repository && github\.event\.pull_request\.head\.ref == 'release-please--branches--main--components--ran\/booster-github-provider' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) \}\}/,
+  );
   assert.match(ciWorkflow, /quality:\n\s+name: quality[\s\S]*needs:[\s\S]*- release-classification/);
 });
 

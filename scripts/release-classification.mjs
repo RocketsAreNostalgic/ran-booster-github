@@ -157,12 +157,19 @@ function readOptionalJsonAt(root, sha, path) {
   }
 }
 
-function versionBumpOnlyPaths(root, baseSha, headSha, paths) {
-  if (!paths.includes(PACKAGE_VERSION_FILE)) {
+function versionBumpOnlyPaths(root, baseSha, headSha, paths, { isReleasePleasePr, title }) {
+  if (
+    isReleasePleasePr !== true
+    || !paths.includes(PACKAGE_VERSION_FILE)
+    || !paths.includes(".release-please-manifest.json")
+  ) {
     return [];
   }
   const manifest = readOptionalJsonAt(root, headSha, ".release-please-manifest.json");
   const manifestVersion = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? manifest["."] : null;
+  if (typeof manifestVersion !== "string" || title !== `chore(main): release ${manifestVersion}`) {
+    return [];
+  }
   const baseSource = readFileAt(root, baseSha, PACKAGE_VERSION_FILE);
   const headSource = readFileAt(root, headSha, PACKAGE_VERSION_FILE);
   if (isReleasePleaseVersionBumpOnly({ baseSource, headSource, manifestVersion })) {
@@ -182,6 +189,7 @@ export function runCli(root = process.cwd(), env = process.env) {
   const baseSha = env.RAN_RELEASE_BASE_SHA;
   const headSha = env.RAN_RELEASE_HEAD_SHA;
   const title = env.RAN_RELEASE_PR_TITLE;
+  const isReleasePleasePr = env.RAN_RELEASE_PLEASE_PR === "true";
   if (!FULL_SHA.test(baseSha ?? "") || !FULL_SHA.test(headSha ?? "")) {
     throw new Error("exact pull request base and head SHAs are required");
   }
@@ -199,7 +207,7 @@ export function runCli(root = process.cwd(), env = process.env) {
     releaseConfig: readJson(`${root}/release-please-config.json`),
     paths,
     title,
-    versionBumpOnlyPaths: versionBumpOnlyPaths(root, classificationBaseSha, headSha, paths),
+    versionBumpOnlyPaths: versionBumpOnlyPaths(root, classificationBaseSha, headSha, paths, { isReleasePleasePr, title }),
   });
 
   if (result.required) {
