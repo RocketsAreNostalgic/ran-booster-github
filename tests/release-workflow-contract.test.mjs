@@ -20,6 +20,7 @@ test("release workflow is a thin pinned Profile A caller", () => {
   assert.doesNotMatch(workflow, /RAN_RELEASE_PUBLISHER_REPLAY/);
   assert.equal(releaseConfig.packages["."]["skip-github-release"], undefined);
   assert.equal(releaseConfig["always-update"], true);
+  assert.deepEqual(releaseConfig.packages["."]["extra-files"], ["src/GitHubProvider.php"]);
 });
 
 test("canonical CI authenticates shared exact-head candidate dispatch", () => {

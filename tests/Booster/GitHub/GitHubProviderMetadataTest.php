@@ -50,10 +50,7 @@ final class GitHubProviderMetadataTest extends TestCase {
 		self::assertStringStartsWith( 'M8 0c4.42 0 8 3.58 8 8', $extension->icon_paths[0] );
 		self::assertSame( '#24292f', $extension->primary_color );
 		self::assertSame( '#57606a', $extension->secondary_color );
-		// In a non-release dev checkout, version stays honestly null rather than leaking a branch/dev ref.
-		if ( null !== $extension->version ) {
-			self::assertMatchesRegularExpression( '/\Av?[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z/D', $extension->version );
-		}
+		self::assertSame( GitHubProvider::PACKAGE_VERSION, $extension->version );
 
 		self::assertNotNull( $setup );
 		self::assertSame(
@@ -107,97 +104,97 @@ final class GitHubProviderMetadataTest extends TestCase {
 		self::assertSame( $expected, $validator->invoke( null, $input ) );
 	}
 
+	public function test_package_version_matches_release_please_manifest_and_annotation(): void {
+		$package_root = dirname( __DIR__, 3 );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local manifest parity assertion in unit tests.
+		$manifest_json = file_get_contents( $package_root . '/.release-please-manifest.json' );
+		self::assertIsString( $manifest_json );
+		$manifest = json_decode( $manifest_json, true, 512, JSON_THROW_ON_ERROR );
+		self::assertIsArray( $manifest );
+		self::assertSame( $manifest['.'] ?? null, GitHubProvider::PACKAGE_VERSION );
+
+		$validator = new \ReflectionMethod( GitHubProvider::class, 'validate_display_version' );
+		self::assertSame( GitHubProvider::PACKAGE_VERSION, $validator->invoke( null, GitHubProvider::PACKAGE_VERSION ) );
+
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Local source annotation parity assertion in unit tests.
+		$provider_source = file_get_contents( $package_root . '/src/GitHubProvider.php' );
+		self::assertIsString( $provider_source );
+		self::assertStringContainsString(
+			"public const PACKAGE_VERSION = '" . GitHubProvider::PACKAGE_VERSION . "'; // x-release-please-version",
+			$provider_source
+		);
+	}
+
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
-	public function test_throwing_composer_autoloader_does_not_prevent_provider_construction(): void {
+	public function test_provider_reports_package_version_without_consulting_composer_installed_versions(): void {
 		self::assertFalse( class_exists( \Composer\InstalledVersions::class, false ) );
 
-		$autoloader_invoked = false;
-		$loader             = static function ( string $class_name ) use ( &$autoloader_invoked ): void {
+		$composer_requested = false;
+		$loader             = static function ( string $class_name ) use ( &$composer_requested ): void {
 			if ( \Composer\InstalledVersions::class === $class_name ) {
-				$autoloader_invoked = true;
-				throw new \RuntimeException( 'broken-composer-autoloader' );
+				$composer_requested = true;
 			}
 		};
 		spl_autoload_register( $loader, true, true );
 		try {
 			$extension = $this->provider()->get_metadata()->extension;
-			self::assertTrue( $autoloader_invoked );
+			self::assertFalse( $composer_requested );
+			self::assertFalse( class_exists( \Composer\InstalledVersions::class, false ) );
 			self::assertInstanceOf( ExtensionMetadata::class, $extension );
-			self::assertNull( $extension->version );
+			self::assertSame( GitHubProvider::PACKAGE_VERSION, $extension->version );
 		} finally {
 			spl_autoload_unregister( $loader );
 		}
 	}
 
-	#[RunInSeparateProcess]
-	#[PreserveGlobalState( false )]
-	public function test_missing_or_throwing_installed_versions_lookup_falls_back_to_null_cleanly(): void {
-		$can_get_vendors = new \ReflectionProperty( \Composer\InstalledVersions::class, 'canGetVendors' );
-		$can_get_vendors->setValue( null, false );
-		$root = array(
-			'name'           => 'ran/test-host',
-			'pretty_version' => '1.0.0',
-			'version'        => '1.0.0.0',
-			'reference'      => null,
-			'type'           => 'project',
-			'install_path'   => __DIR__,
-			'aliases'        => array(),
-			'dev'            => false,
+	public function test_isolated_psr4_subprocess_without_composer_autoloader_reports_package_version(): void {
+		$package_root = dirname( __DIR__, 3 );
+		$bootstrap    = $package_root . '/tests/Booster/GitHub/bootstrap.php';
+		$script       = <<<'PHP'
+require $argv[1];
+if ( class_exists( 'Composer\\InstalledVersions', false ) || class_exists( 'Composer\\InstalledVersions' ) ) {
+	fwrite( STDERR, 'Unexpected Composer\\InstalledVersions class loaded.' . PHP_EOL );
+	exit( 2 );
+}
+$provider = RAN\BoosterGitHubProvider\V1\GitHubProvider::create(
+	new RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub(),
+	new RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+	static fn (): bool => true,
+	static fn (): int => 52_428_800
+);
+$version = $provider->get_metadata()->extension?->version;
+if ( ! is_string( $version ) || '' === $version ) {
+	fwrite( STDERR, 'Missing extension version.' . PHP_EOL );
+	exit( 3 );
+}
+echo $version;
+PHP;
+		$descriptors  = array(
+			0 => array( 'pipe', 'r' ),
+			1 => array( 'pipe', 'w' ),
+			2 => array( 'pipe', 'w' ),
 		);
+		// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Isolated PHP subprocess proves zero Composer runtime dependency.
+		$process = proc_open(
+			array( PHP_BINARY, '-r', $script, '--', $bootstrap ),
+			$descriptors,
+			$pipes,
+			$package_root
+		);
+		self::assertIsResource( $process );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes subprocess pipes cleanly in unit test.
+		fclose( $pipes[0] );
+		$stdout = stream_get_contents( $pipes[1] );
+		$stderr = stream_get_contents( $pipes[2] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes subprocess pipes cleanly in unit test.
+		fclose( $pipes[1] );
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Closes subprocess pipes cleanly in unit test.
+		fclose( $pipes[2] );
+		$exit_code = proc_close( $process );
 
-		// Missing package triggers OutOfBoundsException inside getPrettyVersion(); create() still succeeds with null.
-		\Composer\InstalledVersions::reload(
-			array(
-				'root'     => $root,
-				'versions' => array(),
-			)
-		);
-		$missing_extension = $this->provider()->get_metadata()->extension;
-		self::assertInstanceOf( ExtensionMetadata::class, $missing_extension );
-		self::assertNull( $missing_extension->version );
-
-		// Valid SemVer pretty version is surfaced cleanly.
-		\Composer\InstalledVersions::reload(
-			array(
-				'root'     => $root,
-				'versions' => array(
-					'ran/booster-github-provider' => array(
-						'pretty_version'  => '1.0.0-beta.35',
-						'version'         => '1.0.0.0-beta35',
-						'reference'       => null,
-						'type'            => 'library',
-						'install_path'    => __DIR__,
-						'aliases'         => array(),
-						'dev_requirement' => false,
-					),
-				),
-			)
-		);
-		$valid_extension = $this->provider()->get_metadata()->extension;
-		self::assertInstanceOf( ExtensionMetadata::class, $valid_extension );
-		self::assertSame( '1.0.0-beta.35', $valid_extension->version );
-
-		// Invalid dev-tagged pretty version yields null.
-		\Composer\InstalledVersions::reload(
-			array(
-				'root'     => $root,
-				'versions' => array(
-					'ran/booster-github-provider' => array(
-						'pretty_version'  => '1.2.3-dev+123',
-						'version'         => '1.2.3.0-dev',
-						'reference'       => null,
-						'type'            => 'library',
-						'install_path'    => __DIR__,
-						'aliases'         => array(),
-						'dev_requirement' => false,
-					),
-				),
-			)
-		);
-		$dev_extension = $this->provider()->get_metadata()->extension;
-		self::assertInstanceOf( ExtensionMetadata::class, $dev_extension );
-		self::assertNull( $dev_extension->version );
+		self::assertSame( 0, $exit_code, 'Subprocess failed: ' . (string) $stderr );
+		self::assertSame( GitHubProvider::PACKAGE_VERSION, $stdout );
 	}
 
 	private function provider(): GitHubProvider {

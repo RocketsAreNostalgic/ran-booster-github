@@ -6,6 +6,9 @@ import { fileURLToPath } from "node:url";
 
 const FULL_SHA = /^[a-f0-9]{40}$/;
 const TITLE = /^([a-z][a-z0-9-]*)(?:\([^)]+\))?(!)?:\s+\S/;
+const PACKAGE_VERSION_FILE = "src/GitHubProvider.php";
+const PACKAGE_VERSION_LINE = /^(\tpublic const PACKAGE_VERSION = ')([^']+)('; \/\/ x-release-please-version)$/gm;
+const RELEASE_VERSION = /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
 function objectRecord(value, label) {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
@@ -61,14 +64,38 @@ export function productionRequirementsChanged(baseComposer, headComposer) {
     !== JSON.stringify(productionRequirements(headComposer));
 }
 
-export function releaseSignificantChange({ baseComposer, headComposer, paths }) {
-  if (!Array.isArray(paths)) throw new Error("changed paths must be a list");
-  return productionRequirementsChanged(baseComposer, headComposer)
-    || paths.some((path) => typeof path === "string" && path.startsWith("src/"));
+export function isReleasePleaseVersionBumpOnly({ baseSource, headSource, manifestVersion }) {
+  if (
+    typeof baseSource !== "string"
+    || typeof headSource !== "string"
+    || typeof manifestVersion !== "string"
+    || !RELEASE_VERSION.test(manifestVersion)
+  ) {
+    return false;
+  }
+
+  const baseMatches = [...baseSource.matchAll(PACKAGE_VERSION_LINE)];
+  const headMatches = [...headSource.matchAll(PACKAGE_VERSION_LINE)];
+  if (baseMatches.length !== 1 || headMatches.length !== 1) {
+    return false;
+  }
+  if (headMatches[0][2] !== manifestVersion || baseMatches[0][2] === headMatches[0][2]) {
+    return false;
+  }
+
+  const normalize = (source) => source.replace(PACKAGE_VERSION_LINE, "$1<VERSION>$3");
+  return normalize(baseSource) === normalize(headSource);
 }
 
-export function assertReleaseClassification({ baseComposer, headComposer, releaseConfig, paths, title }) {
-  if (!releaseSignificantChange({ baseComposer, headComposer, paths })) {
+export function releaseSignificantChange({ baseComposer, headComposer, paths, versionBumpOnlyPaths = [] }) {
+  if (!Array.isArray(paths)) throw new Error("changed paths must be a list");
+  const exempt = new Set(versionBumpOnlyPaths);
+  return productionRequirementsChanged(baseComposer, headComposer)
+    || paths.some((path) => typeof path === "string" && path.startsWith("src/") && !exempt.has(path));
+}
+
+export function assertReleaseClassification({ baseComposer, headComposer, releaseConfig, paths, title, versionBumpOnlyPaths = [] }) {
+  if (!releaseSignificantChange({ baseComposer, headComposer, paths, versionBumpOnlyPaths })) {
     return { required: false, classification: null };
   }
 
@@ -106,6 +133,44 @@ function readComposerAt(root, sha) {
   return JSON.parse(git(root, ["show", `${sha}:composer.json`]));
 }
 
+function readFileAt(root, sha, path) {
+  try {
+    return execFileSync("git", ["show", `${sha}:${path}`], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch {
+    return null;
+  }
+}
+
+function readOptionalJsonAt(root, sha, path) {
+  const raw = readFileAt(root, sha, path);
+  if (raw === null) {
+    return null;
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function versionBumpOnlyPaths(root, baseSha, headSha, paths) {
+  if (!paths.includes(PACKAGE_VERSION_FILE)) {
+    return [];
+  }
+  const manifest = readOptionalJsonAt(root, headSha, ".release-please-manifest.json");
+  const manifestVersion = manifest && typeof manifest === "object" && !Array.isArray(manifest) ? manifest["."] : null;
+  const baseSource = readFileAt(root, baseSha, PACKAGE_VERSION_FILE);
+  const headSource = readFileAt(root, headSha, PACKAGE_VERSION_FILE);
+  if (isReleasePleaseVersionBumpOnly({ baseSource, headSource, manifestVersion })) {
+    return [PACKAGE_VERSION_FILE];
+  }
+  return [];
+}
+
 function changedPaths(root, baseSha, headSha) {
   return git(root, ["diff", "--name-only", baseSha, headSha])
     .split("\n")
@@ -127,12 +192,14 @@ export function runCli(root = process.cwd(), env = process.env) {
   }
 
   const classificationBaseSha = mergeBase(root, baseSha, headSha);
+  const paths = changedPaths(root, classificationBaseSha, headSha);
   const result = assertReleaseClassification({
     baseComposer: readComposerAt(root, classificationBaseSha),
     headComposer: readJson(`${root}/composer.json`),
     releaseConfig: readJson(`${root}/release-please-config.json`),
-    paths: changedPaths(root, classificationBaseSha, headSha),
+    paths,
     title,
+    versionBumpOnlyPaths: versionBumpOnlyPaths(root, classificationBaseSha, headSha, paths),
   });
 
   if (result.required) {
