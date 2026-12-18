@@ -200,17 +200,37 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 			);
 		}
 
+		$configuration = array();
+		if ( 'fine-grained' === $kind ) {
+			$raw_owner = $value['owner'] ?? '';
+			if ( ! is_string( $raw_owner )
+				|| str_starts_with( trim( $raw_owner, ' ' ), 'ghp_' )
+				|| str_starts_with( trim( $raw_owner, ' ' ), 'github_pat_' )
+			) {
+				throw new InvalidCredentialInput(
+					InvalidCredentialInput::INVALID_CONFIGURATION,
+					'Enter the GitHub user or organisation selected as the token\'s resource owner, not an email address.'
+				);
+			}
+			$configuration = array( 'owner' => $raw_owner );
+		}
+
 		$normalized = $this->normalize_credential(
 			array(
 				'label'         => 'Deployment configuration',
 				'kind'          => $kind,
-				'configuration' => 'fine-grained' === $kind
-					? array( 'owner' => $value['owner'] ?? '' )
-					: array(),
+				'configuration' => $configuration,
 			),
 			$raw_token
 		);
-		$this->validate_submitted_credential( $normalized, $normalized['secret'] );
+		$this->validate_submitted_credential(
+			array(
+				'label'         => $normalized['label'],
+				'kind'          => $normalized['kind'],
+				'configuration' => $normalized['configuration'],
+			),
+			$normalized['secret']
+		);
 
 		return $normalized;
 	}

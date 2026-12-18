@@ -295,4 +295,54 @@ final class CredentialPolicyTest extends TestCase {
 		self::assertSame( array( 'RAN_BOOSTER_GH_TOKEN' => null ), $undefined_constants );
 		self::assertNull( $policy->credential_from_constants( $undefined_constants ) );
 	}
+
+	public function test_ran_booster_gh_token_array_rejections_never_leak_token_into_exception_traces(): void {
+		$policy          = new CredentialPolicy();
+		$fine_canary     = 'github_pat_trace_canary_' . str_repeat( 'a', 24 );
+		$classic_canary  = 'ghp_trace_canary_' . str_repeat( 'b', 30 );
+		$cases           = array(
+			'classic array with fine-grained prefix' => array(
+				array(
+					'kind'  => 'classic',
+					'token' => $fine_canary,
+				),
+				$fine_canary,
+			),
+			'fine-grained array with classic prefix' => array(
+				array(
+					'kind'  => 'fine-grained',
+					'owner' => 'rockets-org',
+					'token' => $classic_canary,
+				),
+				$classic_canary,
+			),
+			'swapped owner and token'                => array(
+				array(
+					'kind'  => 'fine-grained',
+					'owner' => $fine_canary,
+					'token' => $fine_canary,
+				),
+				$fine_canary,
+			),
+		);
+		$previous_ignore = ini_get( 'zend.exception_ignore_args' );
+		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Enable exception arguments only during this isolated test assertion to prove SensitiveParameter redaction.
+		ini_set( 'zend.exception_ignore_args', '0' );
+		try {
+			foreach ( $cases as $label => [ $constant_value, $canary ] ) {
+				try {
+					$policy->credential_from_constants( array( 'RAN_BOOSTER_GH_TOKEN' => $constant_value ) );
+					self::fail( 'Expected rejection for case: ' . $label );
+				} catch ( InvalidCredentialInput $failure ) {
+					self::assertStringNotContainsString( $canary, $failure->getMessage(), $label );
+					self::assertStringNotContainsString( $canary, $failure->getTraceAsString(), $label );
+				}
+			}
+		} finally {
+			if ( is_string( $previous_ignore ) ) {
+				// phpcs:ignore WordPress.PHP.IniSet.Risky -- Restore previous ini value after isolated test assertion.
+				ini_set( 'zend.exception_ignore_args', $previous_ignore );
+			}
+		}
+	}
 }

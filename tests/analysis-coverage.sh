@@ -4,14 +4,18 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 php "$root/tests/analysis-coverage.php"
 php "$root/tests/analysis-coverage.php" "$root" --development
 fixture="$(mktemp -d)"
+completed=0
 cleanup() {
     local status=$?
     rm -rf "$fixture"
+    if [[ "$status" -eq 0 && "$completed" -ne 1 ]]; then
+        exit 1
+    fi
     exit "$status"
 }
 trap cleanup EXIT
 replace_in_file() {
-    php -r '$path=$argv[1]; $contents=file_get_contents($path); if (!is_string($contents)) { exit(1); } $updated=preg_replace($argv[2], $argv[3], $contents, 1, $count); if (!is_string($updated) || $count < 1) { exit(1); } file_put_contents($path, $updated);' "$1" "$2" "$3"
+    php -r '$path=$argv[1]; $contents=file_get_contents($path); if (!is_string($contents)) { exit(1); } $updated=preg_replace($argv[2], $argv[3], $contents, 1, $count); if (!is_string($updated) || $count < 1 || false === file_put_contents($path, $updated)) { exit(1); }' "$1" "$2" "$3"
 }
 cp "$root/composer.json" "$root/composer.lock" "$root/phpstan.neon" "$root/phpstan-development.neon" "$fixture/"
 cp -R "$root/src" "$fixture/src"
@@ -226,3 +230,4 @@ test "$status" -eq 1
 php -r '$r=json_decode(file_get_contents($argv[1]),true,512,JSON_THROW_ON_ERROR);foreach($r["files"][realpath($argv[2])]["messages"]??[] as $m){if(($m["identifier"]??"")==="return.unusedType"){exit(0);}}exit(1);' "$fixture/foreign-outside.json" "$fixture/tests/outside-foreign.php" || { cat "$fixture/foreign-outside.json" >&2; exit 1; }
 rm "$fixture/tests/outside-foreign.php"
 echo 'PASS development analysis: future root/test/script files, minimum level, omissions and occurrence-local tool exceptions.'
+completed=1
