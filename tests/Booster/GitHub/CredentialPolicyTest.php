@@ -8,6 +8,8 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RAN\BoosterGitHubProvider\V1\CredentialPolicy;
 use RAN\RepositoryProvider\InvalidCredentialInput;
+use RAN\RepositoryProvider\ProviderCode;
+use RAN\RepositoryProvider\ProviderSecretPolicyCatalog;
 use RAN\UpdaterSupport\V1\FailureText;
 
 final class CredentialPolicyTest extends TestCase {
@@ -120,5 +122,177 @@ final class CredentialPolicyTest extends TestCase {
 
 		self::assertSame( 'future_token_format', $fine['secret'] );
 		self::assertSame( 'github_pat_future-or-mismatched-format', $classic['secret'] );
+	}
+
+	public function test_credential_kinds_list_fine_grained_before_classic_and_declare_only_gh_token_constant(): void {
+		$policy = new CredentialPolicy();
+
+		self::assertSame(
+			array( 'fine-grained', 'classic' ),
+			array_map( static fn ( $kind ): string => $kind->code, CredentialPolicy::credential_kinds() )
+		);
+		self::assertSame( array( 'RAN_BOOSTER_GH_TOKEN' ), $policy->get_constant_names() );
+	}
+
+	public function test_ran_booster_gh_token_accepts_classic_string_and_structured_arrays_and_ignores_legacy_constant(): void {
+		$policy        = new CredentialPolicy();
+		$classic_token = 'ghp_' . str_repeat( 'a', 36 );
+		$fine_token    = 'github_pat_' . str_repeat( 'b', 29 );
+
+		self::assertNull( $policy->credential_from_constants( array() ) );
+		self::assertNull( $policy->credential_from_constants( array( 'RAN_BOOSTER_GH_TOKEN' => null ) ) );
+		self::assertNull( $policy->credential_from_constants( array( 'RAN_BOOSTER_GITHUB_TOKEN' => $classic_token ) ) );
+
+		// String shorthand: classic PAT.
+		self::assertSame(
+			array(
+				'label'         => 'Deployment configuration',
+				'kind'          => 'classic',
+				'configuration' => array(),
+				'secret'        => $classic_token,
+			),
+			$policy->credential_from_constants( array( 'RAN_BOOSTER_GH_TOKEN' => ' ' . $classic_token . ' ' ) )
+		);
+
+		// Structured array: classic PAT.
+		self::assertSame(
+			array(
+				'label'         => 'Deployment configuration',
+				'kind'          => 'classic',
+				'configuration' => array(),
+				'secret'        => $classic_token,
+			),
+			$policy->credential_from_constants(
+				array(
+					'RAN_BOOSTER_GH_TOKEN' => array(
+						'kind'  => 'classic',
+						'token' => ' ' . $classic_token . ' ',
+					),
+				)
+			)
+		);
+
+		// Structured array: fine-grained PAT with valid owner.
+		self::assertSame(
+			array(
+				'label'         => 'Deployment configuration',
+				'kind'          => 'fine-grained',
+				'configuration' => array( 'owner' => 'rockets-org' ),
+				'secret'        => $fine_token,
+			),
+			$policy->credential_from_constants(
+				array(
+					'RAN_BOOSTER_GH_TOKEN' => array(
+						'kind'  => 'fine-grained',
+						'owner' => ' rockets-org ',
+						'token' => ' ' . $fine_token . ' ',
+					),
+				)
+			)
+		);
+	}
+
+	/** @return iterable<string, array{mixed, string}> */
+	public static function invalid_gh_token_constants(): iterable {
+		$classic_token = 'ghp_' . str_repeat( 'a', 36 );
+		$fine_token    = 'github_pat_' . str_repeat( 'b', 29 );
+
+		yield 'empty string' => array( '   ', InvalidCredentialInput::INVALID_SECRET_SHAPE );
+		yield 'string with newline' => array( $classic_token . "\n", InvalidCredentialInput::INVALID_SECRET_SHAPE );
+		yield 'fine-grained string shorthand' => array( $fine_token, InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH );
+		yield 'integer value' => array( 123, InvalidCredentialInput::INVALID_CONFIGURATION );
+		yield 'empty array' => array( array(), InvalidCredentialInput::INVALID_CONFIGURATION );
+		yield 'indexed list' => array( array( 'classic', $classic_token ), InvalidCredentialInput::INVALID_CONFIGURATION );
+		yield 'unknown kind' => array(
+			array(
+				'kind'  => 'oauth',
+				'token' => $classic_token,
+			),
+			InvalidCredentialInput::INVALID_CONFIGURATION,
+		);
+		yield 'classic array with extra key' => array(
+			array(
+				'kind'  => 'classic',
+				'token' => $classic_token,
+				'owner' => 'rockets-org',
+			),
+			InvalidCredentialInput::INVALID_CONFIGURATION,
+		);
+		yield 'fine-grained array with extra key' => array(
+			array(
+				'kind'  => 'fine-grained',
+				'owner' => 'rockets-org',
+				'token' => $fine_token,
+				'extra' => 'unexpected',
+			),
+			InvalidCredentialInput::INVALID_CONFIGURATION,
+		);
+		yield 'fine-grained array missing owner' => array(
+			array(
+				'kind'  => 'fine-grained',
+				'token' => $fine_token,
+			),
+			InvalidCredentialInput::INVALID_CONFIGURATION,
+		);
+		yield 'fine-grained array invalid email owner' => array(
+			array(
+				'kind'  => 'fine-grained',
+				'owner' => 'person@example.test',
+				'token' => $fine_token,
+			),
+			InvalidCredentialInput::INVALID_CONFIGURATION,
+		);
+		yield 'classic array with fine-grained prefix' => array(
+			array(
+				'kind'  => 'classic',
+				'token' => $fine_token,
+			),
+			InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH,
+		);
+		yield 'fine-grained array with classic prefix' => array(
+			array(
+				'kind'  => 'fine-grained',
+				'owner' => 'rockets-org',
+				'token' => $classic_token,
+			),
+			InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH,
+		);
+		yield 'classic array with short token' => array(
+			array(
+				'kind'  => 'classic',
+				'token' => 'ghp_short',
+			),
+			InvalidCredentialInput::INVALID_SECRET_SHAPE,
+		);
+		yield 'fine-grained array with control char in token' => array(
+			array(
+				'kind'  => 'fine-grained',
+				'owner' => 'rockets-org',
+				'token' => $fine_token . "\r",
+			),
+			InvalidCredentialInput::INVALID_SECRET_SHAPE,
+		);
+	}
+
+	#[DataProvider( 'invalid_gh_token_constants' )]
+	public function test_ran_booster_gh_token_rejects_malformed_shapes_fail_closed( mixed $value, string $expected_reason ): void {
+		$policy = new CredentialPolicy();
+
+		try {
+			$policy->credential_from_constants( array( 'RAN_BOOSTER_GH_TOKEN' => $value ) );
+			self::fail( 'Expected invalid RAN_BOOSTER_GH_TOKEN value to be rejected.' );
+		} catch ( InvalidCredentialInput $failure ) {
+			self::assertSame( $expected_reason, $failure->reason );
+			self::assertSame( $failure->getMessage(), FailureText::display( $failure->getMessage(), 255 ) );
+		}
+	}
+
+	public function test_registered_policy_handles_core_undefined_constant_map_cleanly(): void {
+		$catalog = new ProviderSecretPolicyCatalog();
+		$catalog->register( ProviderCode::parse( 'gh' ), new CredentialPolicy(), null );
+		$policy              = $catalog->credential_policy( 'gh' );
+		$undefined_constants = array_fill_keys( $policy->get_constant_names(), null );
+		self::assertSame( array( 'RAN_BOOSTER_GH_TOKEN' => null ), $undefined_constants );
+		self::assertNull( $policy->credential_from_constants( $undefined_constants ) );
 	}
 }

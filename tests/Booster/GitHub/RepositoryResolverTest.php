@@ -1966,7 +1966,9 @@ final class RepositoryResolverTest extends TestCase {
 	private function provider( RepositoryResolverSecretsStub $secrets ): GitHubProvider {
 		$provider = GitHubProvider::create(
 			$secrets,
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 

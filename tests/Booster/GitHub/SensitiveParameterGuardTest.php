@@ -118,25 +118,24 @@ final class SensitiveParameterGuardTest extends TestCase {
 			}
 		}
 
-		// Both archive_authorizer (guarded and unguarded) and release_download_authorizer must protect $arguments/#[\SensitiveParameter] and never capture plaintext credentials.
-		foreach ( array( static fn (): bool => true, null ) as $operation_guard ) {
-			$provider = GitHubProvider::create(
-				new RepositoryResolverSecretsStub( array( 'profile-1' => $canary ) ),
-				new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-				$operation_guard
-			);
-			self::assertInstanceOf( GitHubProvider::class, $provider );
-			foreach ( array( 'archive_authorizer', 'release_download_authorizer' ) as $method_name ) {
-				$authorizer_method = new ReflectionMethod( GitHubProvider::class, $method_name );
-				$authorizer        = $authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '101', true, 'profile-1' ) );
-				self::assertInstanceOf( \Closure::class, $authorizer );
-				$authorizer_reflection = new ReflectionFunction( $authorizer );
-				self::assertCount( 1, $authorizer_reflection->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
-				$captured = $authorizer_reflection->getStaticVariables();
-				self::assertArrayNotHasKey( 'authorization', $captured );
-				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test-only secret-containment assertion over closure variables.
-				self::assertStringNotContainsString( $canary, json_encode( $captured, JSON_THROW_ON_ERROR ) );
-			}
+		// Both archive_authorizer and release_download_authorizer must protect $arguments/#[\SensitiveParameter] and never capture plaintext credentials.
+		$provider = GitHubProvider::create(
+			new RepositoryResolverSecretsStub( array( 'profile-1' => $canary ) ),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
+		);
+		self::assertInstanceOf( GitHubProvider::class, $provider );
+		foreach ( array( 'archive_authorizer', 'release_download_authorizer' ) as $method_name ) {
+			$authorizer_method = new ReflectionMethod( GitHubProvider::class, $method_name );
+			$authorizer        = $authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '101', true, 'profile-1' ) );
+			self::assertInstanceOf( \Closure::class, $authorizer );
+			$authorizer_reflection = new ReflectionFunction( $authorizer );
+			self::assertCount( 1, $authorizer_reflection->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
+			$captured = $authorizer_reflection->getStaticVariables();
+			self::assertArrayNotHasKey( 'authorization', $captured );
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test-only secret-containment assertion over closure variables.
+			self::assertStringNotContainsString( $canary, json_encode( $captured, JSON_THROW_ON_ERROR ) );
 		}
 	}
 

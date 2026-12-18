@@ -19,6 +19,10 @@ final class GitHubProviderMetadataTest extends TestCase {
 		$admin = $this->provider()->get_metadata()->admin;
 
 		self::assertNotNull( $admin );
+		self::assertSame(
+			array( 'fine-grained', 'classic' ),
+			array_map( static fn ( $kind ): string => $kind->code, $admin->credential_kinds )
+		);
 		$classic      = $admin->get_credential_kind( 'classic' );
 		$fine_grained = $admin->get_credential_kind( 'fine-grained' );
 
@@ -199,7 +203,9 @@ final class GitHubProviderMetadataTest extends TestCase {
 	private function provider(): GitHubProvider {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );

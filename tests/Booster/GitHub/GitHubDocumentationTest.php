@@ -113,7 +113,9 @@ final class GitHubDocumentationTest extends TestCase {
 	private function provider(): GitHubProvider {
 		$provider = GitHubProvider::create(
 			new RepositoryResolverSecretsStub(),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			static fn (): bool => true,
+			static fn (): int => 52_428_800
 		);
 
 		self::assertInstanceOf( GitHubProvider::class, $provider );

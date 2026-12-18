@@ -91,8 +91,7 @@ The public factory is
 [`GitHubProvider::create()`](src/GitHubProvider.php); its constructor is private.
 It returns the host's `RepositoryProvider` contract. The factory accepts four
 inputs: a provider-scoped credential store, authenticated webhook-delivery
-evidence, an optional operation-guard callable, and an optional artifact-limit
-callable.
+evidence, an operation-guard callable, and an artifact-limit callable.
 
 The following is the factory portion of a host composition. It is not a
 standalone plugin bootstrap:

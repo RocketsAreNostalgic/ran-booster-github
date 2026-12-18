@@ -62,13 +62,11 @@ final class VendorConformanceTest extends TestCase {
 		self::assertSame( ProviderCredentialStore::class, (string) $provider_parameters[0]->getType() );
 		self::assertSame( AuthenticatedWebhookDeliveryEvidenceReader::class, (string) $provider_parameters[1]->getType() );
 		self::assertSame( 'operation_guard', $provider_parameters[2]->getName() );
-		self::assertSame( '?callable', (string) $provider_parameters[2]->getType() );
-		self::assertTrue( $provider_parameters[2]->isOptional() );
-		self::assertNull( $provider_parameters[2]->getDefaultValue() );
+		self::assertSame( 'callable', (string) $provider_parameters[2]->getType() );
+		self::assertFalse( $provider_parameters[2]->isOptional() );
 		self::assertSame( 'maximum_artifact_bytes', $provider_parameters[3]->getName() );
-		self::assertSame( '?callable', (string) $provider_parameters[3]->getType() );
-		self::assertTrue( $provider_parameters[3]->isOptional() );
-		self::assertNull( $provider_parameters[3]->getDefaultValue() );
+		self::assertSame( 'callable', (string) $provider_parameters[3]->getType() );
+		self::assertFalse( $provider_parameters[3]->isOptional() );
 		self::assertSame( RepositoryProvider::class, (string) $composition_method->getReturnType() );
 		self::assertTrue( $composition_method->isPublic() );
 		self::assertTrue( $composition_method->isStatic() );
@@ -194,7 +192,7 @@ final class VendorConformanceTest extends TestCase {
 
 		self::assertSame( $provider->get_credential_policy(), $policies->credential_policy( 'gh' ) );
 		self::assertSame( $provider->get_webhook_policy(), $policies->webhook_policy( 'gh' ) );
-		self::assertSame( array( 'RAN_BOOSTER_GITHUB_TOKEN' ), $policies->credential_policy( 'gh' )->get_constant_names() );
+		self::assertSame( array( 'RAN_BOOSTER_GH_TOKEN' ), $policies->credential_policy( 'gh' )->get_constant_names() );
 		self::assertSame( 'x-hub-signature-256', $policies->webhook_policy( 'gh' )->get_signature_header() );
 		self::assertSame( 'https://github.com/owner/repository/settings/hooks', $policies->webhook_policy( 'gh' )->repository_webhook_settings_url( 'owner/repository' ) );
 
