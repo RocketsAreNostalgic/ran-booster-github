@@ -324,6 +324,14 @@ final class CredentialPolicyTest extends TestCase {
 				),
 				$fine_canary,
 			),
+			'control-prefixed token in owner'        => array(
+				array(
+					'kind'  => 'fine-grained',
+					'owner' => "\t" . $fine_canary,
+					'token' => $fine_canary,
+				),
+				$fine_canary,
+			),
 		);
 		$previous_ignore = ini_get( 'zend.exception_ignore_args' );
 		// phpcs:ignore WordPress.PHP.IniSet.Risky -- Enable exception arguments only during this isolated test assertion to prove SensitiveParameter redaction.
@@ -335,7 +343,16 @@ final class CredentialPolicyTest extends TestCase {
 					self::fail( 'Expected rejection for case: ' . $label );
 				} catch ( InvalidCredentialInput $failure ) {
 					self::assertStringNotContainsString( $canary, $failure->getMessage(), $label );
-					self::assertStringNotContainsString( $canary, $failure->getTraceAsString(), $label );
+					$ran_args = array();
+					foreach ( $failure->getTrace() as $frame ) {
+						$class = $frame['class'] ?? '';
+						if ( str_starts_with( $class, 'RAN\\' ) ) {
+							$ran_args[] = $frame['args'] ?? array();
+						}
+					}
+					self::assertNotEmpty( $ran_args, 'Expected RAN\\ trace frames for case: ' . $label );
+					// phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_print_r -- Test-only deep trace-argument serialization to assert SensitiveParameter redaction.
+					self::assertStringNotContainsString( $canary, print_r( $ran_args, true ), $label );
 				}
 			}
 		} finally {

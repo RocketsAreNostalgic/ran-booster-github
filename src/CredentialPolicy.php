@@ -204,15 +204,15 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 		if ( 'fine-grained' === $kind ) {
 			$raw_owner = $value['owner'] ?? '';
 			if ( ! is_string( $raw_owner )
-				|| str_starts_with( trim( $raw_owner, ' ' ), 'ghp_' )
-				|| str_starts_with( trim( $raw_owner, ' ' ), 'github_pat_' )
+				|| 1 === preg_match( '/[\x00-\x1F\x7F]/', $raw_owner )
+				|| ! GitHubRepositoryIdentity::is_valid_owner( trim( $raw_owner, ' ' ) )
 			) {
 				throw new InvalidCredentialInput(
 					InvalidCredentialInput::INVALID_CONFIGURATION,
 					'Enter the GitHub user or organisation selected as the token\'s resource owner, not an email address.'
 				);
 			}
-			$configuration = array( 'owner' => $raw_owner );
+			$configuration = array( 'owner' => trim( $raw_owner, ' ' ) );
 		}
 
 		$normalized = $this->normalize_credential(
