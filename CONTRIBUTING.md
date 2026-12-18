@@ -27,11 +27,11 @@ certified Booster checkout pinned in [CI](.github/workflows/ci.yml):
 ```bash
 export RAN_BOOSTER_CORE_PATH=/path/to/ran-booster
 # Match the certified host pinned in .github/workflows/ci.yml.
-test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = 7a203ed0ae560de278d18cdf7e86d03f626a5ef6 &&
+test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = a5ba4baa8e713b9dccb1eabd1157ab4d657573a5 &&
   composer check:host
 ```
 
-This exact host is Core `7a203ed0` (`beta.55` Strategy X certification), supplying Provider API 16 and
+This exact host is Core `a5ba4baa` (API 17 Strategy X certification), supplying Provider API 17 and
 `RepositoryWebhookLifecycle` v4. PHPStan blocks at level 8 over default-inclusive production and development
 profiles, including `tests/foundation-contract.php`, with unchanged WordPress extension, bootstrap
 files and PHPDoc certainty setting. No baseline or ignore list is introduced.

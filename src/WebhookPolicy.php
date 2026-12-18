@@ -60,7 +60,7 @@ final readonly class WebhookPolicy implements ProviderWebhookPolicy {
 		return $this->policy->get_constant_names();
 	}
 
-	public function webhook_from_constants( array $constants ): ?array {
+	public function webhook_from_constants( #[\SensitiveParameter] array $constants ): ?array {
 		return $this->policy->webhook_from_constants( $constants );
 	}
 

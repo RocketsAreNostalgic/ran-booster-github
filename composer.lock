@@ -11,7 +11,7 @@
             "version": "v1.0.0-beta.16",
             "source": {
                 "type": "git",
-                "url": "git@github.com:RocketsAreNostalgic/ran-updater-support.git",
+                "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
                 "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa"
             },
             "dist": {
@@ -1415,7 +1415,7 @@
             "version": "v1.0.1",
             "source": {
                 "type": "git",
-                "url": "git@github.com:RocketsAreNostalgic/ran-coding-standards.git",
+                "url": "https://github.com/RocketsAreNostalgic/ran-coding-standards.git",
                 "reference": "0248066be3f4f9476ef7095d888657001488a3de"
             },
             "dist": {
@@ -1458,6 +1458,10 @@
             ],
             "description": "Shared PHP and WordPress coding standards for Rockets Are Nostalgic projects.",
             "homepage": "https://github.com/RocketsAreNostalgic/ran-coding-standards",
+            "support": {
+                "source": "https://github.com/RocketsAreNostalgic/ran-coding-standards/tree/v1.0.1",
+                "issues": "https://github.com/RocketsAreNostalgic/ran-coding-standards/issues"
+            },
             "time": "2026-10-03T20:17:13+00:00"
         },
         {

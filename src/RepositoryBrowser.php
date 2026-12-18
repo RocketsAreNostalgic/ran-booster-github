@@ -1,4 +1,12 @@
 <?php
+/**
+ * GitHub repository browser, path inspector, and credential validator.
+ *
+ * Implements Booster's bounded read-only repository discovery, branch inspection,
+ * subdirectory checks, and GitHub credential validation against api.github.com.
+ *
+ * @package RAN\BoosterGitHubProvider\V1
+ */
 
 declare(strict_types=1);
 
@@ -626,7 +634,7 @@ final class RepositoryBrowser {
 				return new RepositoryBranchListResult(
 					$branches,
 					$default_branch,
-					$this->partial_reason( (int) $exception->getCode(), $exception )
+					PaginatedBrowser::partial_reason( $exception )
 				);
 			}
 
@@ -851,29 +859,6 @@ final class RepositoryBrowser {
 		}
 
 		return null !== BoundedHttpClient::next_link_url( $response );
-	}
-
-	private function partial_reason( int $status, ?\Throwable $exception = null ): string {
-		$reason = match ( $status ) {
-			401, 403 => RepositoryBrowseResult::AUTHORIZATION,
-			429 => RepositoryBrowseResult::RATE_LIMIT,
-			206, 413, 503 => RepositoryBrowseResult::LIMIT,
-			default => RepositoryBrowseResult::PROVIDER,
-		};
-
-		if ( null !== $exception ) {
-			$failure = ProviderFailure::carried( $exception );
-			if ( null !== $failure ) {
-				$reason = match ( $failure->reason ) {
-					'rate_limited', 'rate_limited_secondary' => RepositoryBrowseResult::RATE_LIMIT,
-					'credential_rejected', 'credential_expired', 'permission_denied' => RepositoryBrowseResult::AUTHORIZATION,
-					'response_too_large' => RepositoryBrowseResult::LIMIT,
-					default => RepositoryBrowseResult::PROVIDER,
-				};
-			}
-		}
-
-		return $reason;
 	}
 
 	/** @return array<string, mixed>|null */

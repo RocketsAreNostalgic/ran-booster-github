@@ -390,13 +390,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 
 			$decoded = is_array( $result['data'] ) ? $result['data'] : array();
 			foreach ( $decoded as $release ) {
-				if ( ! is_array( $release ) ) {
-					continue;
+				if ( ! is_array( $release ) || array_is_list( $release ) ) {
+					throw new ProviderRequestFailed( new ProviderFailure( 'response_invalid' ) );
 				}
-				$formatted = $this->format_listed_release( $release, $asset_binding );
-				if ( null !== $formatted ) {
-					$candidates[] = $formatted;
-				}
+				$candidates[] = $this->format_listed_release( $release, $asset_binding );
 			}
 
 			$page_full = self::RELEASE_LIST_PAGE_SIZE === count( $decoded );
@@ -459,13 +456,13 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			throw new ProviderRequestFailed( new ProviderFailure( 'repository_identity_changed' ) );
 		}
 
-		// 2. Fetch the exact release record.
+		// 2. Fetch the exact release record (Step 1 already confirmed repository access, so 404/410 means the release is absent).
 		$release_response = $this->send_release_json(
 			$client,
 			GitHubHttpClient::ORIGIN . '/repos/' . $encoded . '/releases/' . $release_id,
 			$auth_headers,
 			self::RELEASE_RESPONSE_LIMIT,
-			not_found_reason: 'repository_not_found_or_no_access'
+			not_found_reason: 'ref_not_found'
 		);
 		$release          = $release_response['data'];
 		$fetched_id       = self::canonical_decimal( $release['id'] ?? null );
@@ -643,19 +640,35 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		#[\SensitiveParameter] array $headers,
 		int $max_bytes
 	): array {
-		try {
-			return $client->request_conditional_json(
-				'GET',
-				$url,
-				$headers,
-				15.0,
-				$max_bytes,
-				'repository_not_found_or_no_access',
-				true
+		$result = $client->request( 'GET', $url, $headers, null, 15.0, $max_bytes );
+		if ( 304 === $result['status'] ) {
+			return array(
+				'status'       => 304,
+				'not_modified' => true,
+				'data'         => null,
+				'response'     => $result['response'],
+				'body'         => '',
 			);
-		} catch ( ProviderRequestFailed $failure ) {
-			throw $failure;
 		}
+		$failure = BoundedHttpClient::classify_http_failure( $result['status'], $result['response'], 'repository_not_found_or_no_access' );
+		if ( null !== $failure ) {
+			if ( 'permission_denied' === $failure->reason && GitHubHttpClient::is_sso_required_response( $result['response'], $result['status'] ) ) {
+				$failure = new ProviderFailure( 'permission_denied', 403, source_code: 'github.sso_required' );
+			}
+			throw new ProviderRequestFailed( $failure );
+		}
+		$decoded = json_decode( $result['body'], true, 512, JSON_BIGINT_AS_STRING );
+		if ( ! is_array( $decoded ) || ! array_is_list( $decoded ) ) {
+			throw new ProviderRequestFailed( new ProviderFailure( 'response_invalid' ) );
+		}
+
+		return array(
+			'status'       => $result['status'],
+			'not_modified' => false,
+			'data'         => $decoded,
+			'response'     => $result['response'],
+			'body'         => $result['body'],
+		);
 	}
 
 	/**
@@ -700,7 +713,10 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		#[\SensitiveParameter] array $headers,
 		int $max_bytes
 	): array {
-		$result  = $client->request( 'GET', $url, $headers, null, 15.0, $max_bytes );
+		$result = $client->request( 'GET', $url, $headers, null, 15.0, $max_bytes );
+		if ( 422 === $result['status'] ) {
+			throw new ProviderRequestFailed( new ProviderFailure( 'ref_not_found', 422 ) );
+		}
 		$failure = BoundedHttpClient::classify_http_failure( $result['status'], $result['response'], 'ref_not_found' );
 		if ( null !== $failure ) {
 			if ( 'permission_denied' === $failure->reason && GitHubHttpClient::is_sso_required_response( $result['response'], $result['status'] ) ) {
@@ -719,20 +735,17 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 *   tag: string,
 	 *   draft: bool,
 	 *   prerelease: bool,
-	 *   publication_immutable: bool,
-	 *   provenance_verified: bool,
+	 *   publication_immutable: ?bool,
+	 *   provenance_verified: ?bool,
 	 *   published_at: string,
 	 *   details_url: string,
 	 *   expected_asset_names: list<string>,
 	 *   artifact_identity?: string,
 	 *   artifact_sha256?: string
-	 * }|null
+	 * }
 	 */
-	private function format_listed_release( array $release, bool $asset_binding ): ?array {
-		if ( ! is_bool( $release['immutable'] ?? null ) ) {
-			return null;
-		}
-		$immutable   = $release['immutable'];
+	private function format_listed_release( array $release, bool $asset_binding ): array {
+		$immutable   = is_bool( $release['immutable'] ?? null ) ? $release['immutable'] : null;
 		$asset_names = array();
 		$zip_assets  = array();
 		if ( is_array( $release['assets'] ?? null ) && array_is_list( $release['assets'] ) ) {
@@ -747,11 +760,21 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 
 		$single_asset = 1 === count( $zip_assets ) ? $zip_assets[0] : null;
 		$single_sha   = null;
+		$bad_digest   = false;
 		if ( is_array( $single_asset ) ) {
-			$digest     = is_string( $single_asset['digest'] ?? null ) ? strtolower( $single_asset['digest'] ) : '';
-			$single_sha = 1 === preg_match( '/\Asha256:([a-f0-9]{64})\z/D', $digest, $match ) ? $match[1] : null;
+			$raw_digest = $single_asset['digest'] ?? null;
+			if ( null !== $raw_digest ) {
+				$digest = is_string( $raw_digest ) ? strtolower( $raw_digest ) : '';
+				if ( 1 === preg_match( '/\Asha256:([a-f0-9]{64})\z/D', $digest, $match ) ) {
+					$single_sha = $match[1];
+				} else {
+					$bad_digest = true;
+				}
+			}
 		}
-		$effective_immutable = $immutable && ( ! is_array( $single_asset ) || null !== $single_sha );
+		$effective_immutable = null === $immutable
+			? null
+			: ( $immutable && ( ! is_array( $single_asset ) || null !== $single_sha ) );
 
 		$candidate = array(
 			'release_identity'      => self::canonical_decimal( $release['id'] ?? null ) ?? '',
@@ -764,9 +787,12 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			'details_url'           => is_string( $release['html_url'] ?? null ) ? $release['html_url'] : '',
 			'expected_asset_names'  => array_slice( $asset_names, 0, 2 ),
 		);
-		if ( $asset_binding && is_array( $single_asset ) ) {
-			$asset_id = self::canonical_decimal( $single_asset['id'] ?? null );
-			if ( null !== $asset_id && 'uploaded' === ( $single_asset['state'] ?? null ) ) {
+		if ( $asset_binding && is_array( $single_asset ) && ! $bad_digest ) {
+			$asset_id  = self::canonical_decimal( $single_asset['id'] ?? null );
+			$size      = is_int( $single_asset['size'] ?? null ) && $single_asset['size'] > 0 ? $single_asset['size'] : null;
+			$max_bytes = null !== $this->maximum_artifact_bytes ? ( $this->maximum_artifact_bytes )() : null;
+			$size_ok   = null !== $size && ( ! is_int( $max_bytes ) || $max_bytes <= 0 || $size <= $max_bytes );
+			if ( null !== $asset_id && $size_ok && 'uploaded' === ( $single_asset['state'] ?? null ) ) {
 				$candidate['artifact_identity'] = $asset_id;
 				if ( null !== $single_sha ) {
 					$candidate['artifact_sha256'] = $single_sha;
@@ -934,12 +960,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	}
 
 	private static function valid_zip_name( string $name ): bool {
-		return '' !== $name
-			&& strlen( $name ) <= 255
-			&& ! str_contains( $name, '/' )
-			&& ! str_contains( $name, '\\' )
-			&& 1 !== preg_match( '/[\x00-\x1F\x7F]/', $name )
-			&& str_ends_with( strtolower( $name ), '.zip' );
+		return 1 === preg_match( '/\A[A-Za-z0-9][A-Za-z0-9._-]{0,215}\.zip\z/Di', $name );
 	}
 
 	private static function canonical_decimal( mixed $value ): ?string {
@@ -1068,23 +1089,17 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			throw new RuntimeException( 'RAN_BOOSTER_GITHUB_TOKEN or the Booster secrets file is not configured.' );
 		}
 
-		$resolved_id = $credential['id'] ?? null;
-		if ( null !== $this->assert_operation ) {
-			if ( ! is_string( $resolved_id ) || '' === $resolved_id ) {
-				throw new RuntimeException( 'The selected GitHub credential identity is unavailable.' );
-			}
-
-			return function ( array $arguments ) use ( $resolved_id ): array {
-				$this->assert_operation?->__invoke();
-				$arguments['headers']['Authorization'] = 'Bearer ' . $this->credential( $resolved_id );
-
-				return $arguments;
-			};
+		$resolved_id = is_string( $credential['id'] ?? null ) && '' !== $credential['id']
+			? $credential['id']
+			: null;
+		if ( null !== $this->assert_operation && null === $resolved_id ) {
+			throw new RuntimeException( 'The selected GitHub credential identity is unavailable.' );
 		}
+		$lookup_id = $resolved_id ?? $credential_id;
 
-		$authorization = 'Bearer ' . trim( $token );
-		return static function ( array $arguments ) use ( $authorization ): array {
-			$arguments['headers']['Authorization'] = $authorization;
+		return function ( #[\SensitiveParameter] array $arguments ) use ( $lookup_id ): array {
+			$this->assert_operation?->__invoke();
+			$arguments['headers']['Authorization'] = 'Bearer ' . $this->credential( $lookup_id );
 
 			return $arguments;
 		};

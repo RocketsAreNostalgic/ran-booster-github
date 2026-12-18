@@ -54,6 +54,7 @@ final class GitHubReleaseSupportTest extends TestCase {
 										'id'     => 501,
 										'name'   => 'example-1.2.3.zip',
 										'state'  => 'uploaded',
+										'size'   => 12345,
 										'digest' => 'sha256:' . self::SHA256,
 									),
 								),
@@ -317,9 +318,14 @@ final class GitHubReleaseSupportTest extends TestCase {
 			self::assertSame( array( 'package_archive_too_large', 'digest_missing' ), $rejection->reasons() );
 		}
 
-		// 5. GitHub SSO challenge emits github.sso_required source code.
+		// 5. GitHub SSO challenge emits github.sso_required source code on resolve_release and list_releases.
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
 			array(
+				array(
+					'response' => array( 'code' => 403 ),
+					'headers'  => array( 'x-github-sso' => 'required; url=https://github.com/orgs/owner/sso' ),
+					'body'     => '{"message":"Resource protected by organization SAML enforcement."}',
+				),
 				array(
 					'response' => array( 'code' => 403 ),
 					'headers'  => array( 'x-github-sso' => 'required; url=https://github.com/orgs/owner/sso' ),
@@ -329,10 +335,285 @@ final class GitHubReleaseSupportTest extends TestCase {
 		);
 		try {
 			$provider->resolve_release( $reference, '9001', 'v1.2.3' );
-			self::fail( 'Expected SSO permission_denied failure.' );
+			self::fail( 'Expected SSO permission_denied failure on resolve_release.' );
 		} catch ( ProviderRequestFailed $failure ) {
 			self::assertSame( 'permission_denied', $failure->failure->reason );
 			self::assertSame( 'github.sso_required', $failure->failure->source_code );
+		}
+		try {
+			$provider->list_releases( $reference );
+			self::fail( 'Expected SSO permission_denied failure on list_releases.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'permission_denied', $failure->failure->reason );
+			self::assertSame( 'github.sso_required', $failure->failure->source_code );
+		}
+	}
+
+	public function test_release_404_commit_422_and_zip_asset_edge_cases(): void {
+		$limit    = 50_000;
+		$reads    = 0;
+		$provider = GitHubProvider::create(
+			new RepositoryResolverSecretsStub(),
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+			null,
+			static function () use ( &$limit, &$reads ): int {
+				++$reads;
+				return $limit;
+			}
+		);
+		self::assertInstanceOf( GitHubProvider::class, $provider );
+		self::assertSame( 0, $reads, 'maximum_artifact_bytes callable must be evaluated lazily.' );
+		$reference = new RepositoryReference( 'owner/example', '42', false, null );
+
+		// 1. 404 on /releases/{id} after repo 200 throws ref_not_found (which Core bridges to release_unavailable -> release_invalid, not repository_not_found_or_no_access).
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '{"id":42,"full_name":"owner/example","private":false,"default_branch":"main"}',
+				),
+				array(
+					'response' => array( 'code' => 404 ),
+					'body'     => '{"message":"Not Found"}',
+				),
+			)
+		);
+		try {
+			$provider->resolve_release( $reference, '9001', 'v1.2.3' );
+			self::fail( 'Expected ref_not_found failure for absent release 404.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'ref_not_found', $failure->failure->reason );
+			self::assertSame( 404, $failure->failure->http_status );
+		}
+
+		// 2. 422 on /commits/{tag} maps to ProviderFailure('ref_not_found', 422).
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '{"id":42,"full_name":"owner/example","private":false,"default_branch":"main"}',
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure-PHP unit test encodes deterministic fixture payload.
+					'body'     => json_encode(
+						array(
+							'id'         => 9001,
+							'tag_name'   => 'v1.2.3',
+							'draft'      => false,
+							'prerelease' => false,
+							'immutable'  => true,
+							'html_url'   => 'https://github.com/owner/example/releases/tag/v1.2.3',
+							'assets'     => array(
+								array(
+									'id'     => 501,
+									'name'   => 'example-1.2.3.zip',
+									'state'  => 'uploaded',
+									'size'   => 10_000,
+									'digest' => 'sha256:' . str_repeat( 'a', 64 ),
+								),
+								array(
+									'id'     => 502,
+									'name'   => 'auxiliary notes (copy).zip',
+									'state'  => 'uploaded',
+									'size'   => 2_000,
+									'digest' => null,
+								),
+							),
+						),
+						JSON_THROW_ON_ERROR
+					),
+				),
+				array(
+					'response' => array( 'code' => 422 ),
+					'body'     => '{"message":"No commit found for SHA: v1.2.3"}',
+				),
+			)
+		);
+		try {
+			$provider->resolve_release( $reference, '9001', 'v1.2.3' );
+			self::fail( 'Expected ref_not_found failure for commit HTTP 422.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'ref_not_found', $failure->failure->reason );
+			self::assertSame( 422, $failure->failure->http_status );
+		}
+		self::assertGreaterThan( 0, $reads );
+
+		// 3. list_releases skips space-containing auxiliary .zip names, drops artifact_identity on malformed digest or oversized asset, and emits publication_immutable: null when non-bool.
+		$limit = 15_000;
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure-PHP unit test encodes deterministic fixture payload.
+					'body'     => json_encode(
+						array(
+							array(
+								'id'           => 9101,
+								'tag_name'     => 'v2.0.0',
+								'draft'        => false,
+								'prerelease'   => false,
+								'immutable'    => 'invalid',
+								'published_at' => '2026-12-01T00:00:00Z',
+								'html_url'     => 'https://github.com/owner/example/releases/tag/v2.0.0',
+								'assets'       => array(
+									array(
+										'id'     => 601,
+										'name'   => 'example-2.0.0.zip',
+										'state'  => 'uploaded',
+										'size'   => 10_000,
+										'digest' => 'sha256:malformed',
+									),
+									array(
+										'id'     => 602,
+										'name'   => 'extra notes (1).zip',
+										'state'  => 'uploaded',
+										'size'   => 500,
+										'digest' => null,
+									),
+								),
+							),
+							array(
+								'id'           => 9102,
+								'tag_name'     => 'v2.0.1',
+								'draft'        => false,
+								'prerelease'   => false,
+								'immutable'    => true,
+								'published_at' => '2026-12-02T00:00:00Z',
+								'html_url'     => 'https://github.com/owner/example/releases/tag/v2.0.1',
+								'assets'       => array(
+									array(
+										'id'     => 603,
+										'name'   => 'example-2.0.1.zip',
+										'state'  => 'uploaded',
+										'size'   => 20_000,
+										'digest' => 'sha256:' . str_repeat( 'b', 64 ),
+									),
+								),
+							),
+						),
+						JSON_THROW_ON_ERROR
+					),
+				),
+			)
+		);
+		$listed = $provider->list_releases( $reference, array(), true );
+		self::assertCount( 2, $listed['candidates'] );
+		$first_candidate = $listed['candidates'][0];
+		self::assertTrue( array_key_exists( 'publication_immutable', $first_candidate ) );
+		self::assertNull( $first_candidate['publication_immutable'] );
+		self::assertSame( array( 'example-2.0.0.zip' ), $first_candidate['expected_asset_names'] ?? null );
+		self::assertArrayNotHasKey( 'artifact_identity', $first_candidate );
+		self::assertArrayNotHasKey( 'artifact_identity', $listed['candidates'][1] );
+
+		// 4. Non-object JSON list element fails closed with response_invalid.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => '[123]',
+				),
+			)
+		);
+		try {
+			$provider->list_releases( $reference );
+			self::fail( 'Expected response_invalid for non-object list element.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'response_invalid', $failure->failure->reason );
+		}
+
+		// 5. Explicit missing credential on a public repo fails closed with credential_missing.
+		$explicit_missing = new RepositoryReference( 'owner/example', '42', false, 'missing-profile' );
+		try {
+			$provider->list_releases( $explicit_missing );
+			self::fail( 'Expected credential_missing when explicit credential is absent on public repo.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'credential_missing', $failure->failure->reason );
+		}
+	}
+
+	public function test_list_releases_two_page_exhaustion_and_draft_or_tag_mismatch(): void {
+		$provider  = $this->provider();
+		$reference = new RepositoryReference( 'owner/example', '42', false, null );
+		$make_page = static function ( int $offset ): string {
+			$items = array();
+			for ( $index = 0; $index < 20; ++$index ) {
+				$id      = $offset + $index + 1;
+				$items[] = array(
+					'id'           => $id,
+					'tag_name'     => 'v1.0.' . $id,
+					'draft'        => false,
+					'prerelease'   => false,
+					'immutable'    => true,
+					'published_at' => '2026-12-01T00:00:00Z',
+					'html_url'     => 'https://github.com/owner/example/releases/tag/v1.0.' . $id,
+					'assets'       => array(),
+				);
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure-PHP unit test encodes deterministic fixture payload.
+			return json_encode( $items, JSON_THROW_ON_ERROR );
+		};
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $make_page( 0 ),
+				),
+				array(
+					'response' => array( 'code' => 200 ),
+					'body'     => $make_page( 20 ),
+				),
+			)
+		);
+		$listed = $provider->list_releases( $reference );
+		self::assertCount( 40, $listed['candidates'] );
+		self::assertTrue( $listed['search_exhausted'] ?? false );
+
+		// Draft release and tag mismatch rejections.
+		foreach (
+			array(
+				array(
+					'draft'    => true,
+					'tag_name' => 'v1.2.3',
+					'expected' => 'release_invalid',
+				),
+				array(
+					'draft'    => false,
+					'tag_name' => 'v9.9.9',
+					'expected' => 'release_changed',
+				),
+			) as $case
+		) {
+			\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+				array(
+					array(
+						'response' => array( 'code' => 200 ),
+						'body'     => '{"id":42,"full_name":"owner/example","private":false,"default_branch":"main"}',
+					),
+					array(
+						'response' => array( 'code' => 200 ),
+						// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Pure-PHP unit test encodes deterministic fixture payload.
+						'body'     => json_encode(
+							array(
+								'id'         => 9001,
+								'tag_name'   => $case['tag_name'],
+								'draft'      => $case['draft'],
+								'prerelease' => false,
+								'immutable'  => true,
+								'html_url'   => 'https://github.com/owner/example/releases/tag/' . $case['tag_name'],
+								'assets'     => array(),
+							),
+							JSON_THROW_ON_ERROR
+						),
+					),
+				)
+			);
+			try {
+				$provider->resolve_release( $reference, '9001', 'v1.2.3' );
+				self::fail( 'Expected release rejection.' );
+			} catch ( RepositoryReleaseRejected $rejection ) {
+				self::assertSame( $case['expected'], $rejection->primary_reason() );
+			}
 		}
 	}
 

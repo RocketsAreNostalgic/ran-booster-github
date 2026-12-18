@@ -143,8 +143,12 @@ final class VendorConformanceTest extends TestCase {
 		$registry->register_with_credential_store(
 			'gh',
 			static function ( ProviderCredentialStore $store, AuthenticatedWebhookDeliveryEvidenceReader $evidence, ProviderRegistrationContext $context ): RepositoryProvider {
-				unset( $context );
-				return GitHubProvider::create( $store, $evidence );
+				return GitHubProvider::create(
+					$store,
+					$evidence,
+					$context->operation_allowed( ... ),
+					$context->maximum_artifact_bytes( ... )
+				);
 			}
 		);
 		$registry->seal();
