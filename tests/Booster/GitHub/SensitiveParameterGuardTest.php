@@ -9,6 +9,7 @@ use RAN\BoosterGitHubProvider\V1\CredentialPolicy;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\BoosterGitHubProvider\V1\RepositoryBrowser;
 use RAN\BoosterGitHubProvider\V1\RepositoryWebhookClient;
+use RAN\BoosterGitHubProvider\V1\WebhookPolicy;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -72,6 +73,9 @@ final class SensitiveParameterGuardTest extends TestCase {
 		$credential_constants = new ReflectionMethod( CredentialPolicy::class, 'credential_from_constants' );
 		self::assertCount( 1, $credential_constants->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
 
+		$webhook_constants = new ReflectionMethod( WebhookPolicy::class, 'webhook_from_constants' );
+		self::assertCount( 1, $webhook_constants->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
+
 		// Throwing from assert_operation inside guarded_get must redact the Authorization header in the backtrace.
 		$canary          = 'ghp_sensitive_trace_canary_9876543210';
 		$previous_ignore = ini_get( 'zend.exception_ignore_args' );
@@ -114,28 +118,26 @@ final class SensitiveParameterGuardTest extends TestCase {
 			}
 		}
 
-		// archive_authorizer with an active operation guard must not capture plaintext authorization in closure state.
-		$registrar = new class() {
-			public function with_operation_guard( callable $guard ): object {
-				unset( $guard );
-				return $this;
+		// Both archive_authorizer (guarded and unguarded) and release_download_authorizer must protect $arguments/#[\SensitiveParameter] and never capture plaintext credentials.
+		foreach ( array( static fn (): bool => true, null ) as $operation_guard ) {
+			$provider = GitHubProvider::create(
+				new RepositoryResolverSecretsStub( array( 'profile-1' => $canary ) ),
+				new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
+				$operation_guard
+			);
+			self::assertInstanceOf( GitHubProvider::class, $provider );
+			foreach ( array( 'archive_authorizer', 'release_download_authorizer' ) as $method_name ) {
+				$authorizer_method = new ReflectionMethod( GitHubProvider::class, $method_name );
+				$authorizer        = $authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '101', true, 'profile-1' ) );
+				self::assertInstanceOf( \Closure::class, $authorizer );
+				$authorizer_reflection = new ReflectionFunction( $authorizer );
+				self::assertCount( 1, $authorizer_reflection->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
+				$captured = $authorizer_reflection->getStaticVariables();
+				self::assertArrayNotHasKey( 'authorization', $captured );
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test-only secret-containment assertion over closure variables.
+				self::assertStringNotContainsString( $canary, json_encode( $captured, JSON_THROW_ON_ERROR ) );
 			}
-		};
-		$provider  = GitHubProvider::create(
-			new RepositoryResolverSecretsStub( array( 'profile-1' => $canary ) ),
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			$registrar,
-			null,
-			static fn (): bool => true
-		);
-		self::assertInstanceOf( GitHubProvider::class, $provider );
-		$authorizer_method = new ReflectionMethod( GitHubProvider::class, 'archive_authorizer' );
-		$authorizer        = $authorizer_method->invoke( $provider, new RepositoryReference( 'owner/example', '101', true, 'profile-1' ) );
-		self::assertInstanceOf( \Closure::class, $authorizer );
-		$captured = ( new ReflectionFunction( $authorizer ) )->getStaticVariables();
-		self::assertArrayNotHasKey( 'authorization', $captured );
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Test-only secret-containment assertion over closure variables.
-		self::assertStringNotContainsString( $canary, json_encode( $captured, JSON_THROW_ON_ERROR ) );
+		}
 	}
 
 	/** @return list<class-string> */

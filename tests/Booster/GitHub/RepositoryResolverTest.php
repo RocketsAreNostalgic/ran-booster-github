@@ -1061,7 +1061,7 @@ final class RepositoryResolverTest extends TestCase {
 			self::assertSame( 90, $exception->failure->retry_after );
 		}
 
-		// Exhausted browse capacity before page 1 throws ProviderRequestFailed('http_timeout', 503) instead of bare RuntimeException.
+		// Exhausted browse capacity before page 1 throws ProviderRequestFailed('http_timeout') instead of bare RuntimeException.
 		$exhausted = RepositoryBrowseRequest::accessible( 'read-profile' );
 		for ( $call = 0; $call < RepositoryBrowseRequest::MAX_REMOTE_CALLS; ++$call ) {
 			$exhausted->claim_remote_call();
@@ -1070,9 +1070,9 @@ final class RepositoryResolverTest extends TestCase {
 			$browser->browse( $exhausted );
 			self::fail( 'Empty partial browse must throw ProviderRequestFailed.' );
 		} catch ( ProviderRequestFailed $exception ) {
-			self::assertSame( 503, $exception->getCode() );
+			self::assertSame( 504, $exception->getCode() );
 			self::assertSame( 'http_timeout', $exception->failure->reason );
-			self::assertSame( 503, $exception->failure->http_status );
+			self::assertNull( $exception->failure->http_status );
 		}
 	}
 
@@ -1331,15 +1331,24 @@ final class RepositoryResolverTest extends TestCase {
 	}
 
 	public function test_partial_transport_failure_and_dropped_items_use_existing_provider_partial_reason(): void {
-		$item    = array(
+		$item       = array(
 			'id'             => 987654321,
 			'full_name'      => 'owner/example',
 			'private'        => false,
 			'default_branch' => 'main',
 		);
-		$browser = new RepositoryBrowser( new RepositoryResolverSecretsStub( array( 'read-profile' => self::TOKEN ) ) );
+		$browser    = new RepositoryBrowser( new RepositoryResolverSecretsStub( array( 'read-profile' => self::TOKEN ) ) );
+		$page_items = array();
+		for ( $index = 1; $index <= 30; ++$index ) {
+			$page_items[] = array(
+				'id'             => 987654300 + $index,
+				'full_name'      => 'owner/example-' . $index,
+				'private'        => false,
+				'default_branch' => 'main',
+			);
+		}
 		foreach ( array( new \RAN\BoosterGitHubProvider\V1\RepositoryResolverWpError( 'http_request_failed' ), $this->error_response( 503, array() ), $this->error_response( 504, array() ) ) as $tail ) {
-			\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array( $this->response( 200, array_fill( 0, 30, $item ) ), $tail ) );
+			\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array( $this->response( 200, $page_items ), $tail ) );
 			$result = $browser->browse( RepositoryBrowseRequest::accessible( 'read-profile' ) );
 			self::assertCount( 30, $result->repositories );
 			self::assertSame( RepositoryBrowseResult::PROVIDER, $result->partial_reason );
@@ -1957,8 +1966,7 @@ final class RepositoryResolverTest extends TestCase {
 	private function provider( RepositoryResolverSecretsStub $secrets ): GitHubProvider {
 		$provider = GitHubProvider::create(
 			$secrets,
-			new EmptyAuthenticatedWebhookDeliveryEvidenceReader(),
-			new \stdClass()
+			new EmptyAuthenticatedWebhookDeliveryEvidenceReader()
 		);
 		self::assertInstanceOf( GitHubProvider::class, $provider );
 

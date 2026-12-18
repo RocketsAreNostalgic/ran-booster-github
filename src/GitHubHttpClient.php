@@ -1,27 +1,58 @@
 <?php
+/**
+ * Shared GitHub HTTP helpers delegating transport/status/rate-limit classification to BoundedHttpClient.
+ *
+ * @package RAN\BoosterGitHubProvider
+ */
 
 declare(strict_types=1);
 
 namespace RAN\BoosterGitHubProvider\V1;
 
 use Closure;
-use DateTimeImmutable;
-use DateTimeZone;
+use RAN\RepositoryProvider\Support\BoundedHttpClient;
 
 /**
- * Shared GitHub HTTP request construction, single-hop guarded transport, header
- * normalization, rate-limit/SSO detection, and HTTP/transport classification.
+ * GitHub HTTP request construction, single-hop guarded transport, header access,
+ * SSO detection, and BoundedHttpClient factory/delegates.
  *
  * @internal
  */
 final class GitHubHttpClient {
 
+	public const ORIGIN           = 'https://api.github.com';
 	public const API_VERSION      = '2022-11-28';
 	public const HTTP_DATE_FORMAT = 'D, d M Y H:i:s \G\M\T';
 	public const MAX_RETRY_AFTER  = 86400;
 
 	/** @var list<int> */
 	public const REDIRECT_STATUSES = array( 301, 302, 303, 307, 308 );
+
+	/**
+	 * Construct a BoundedHttpClient pinned to https://api.github.com with standard GitHub API headers.
+	 *
+	 * @param (callable(): bool)|null                                      $operation_allowed Optional fresh operation guard.
+	 * @param (callable(string, string, array<string, mixed>): mixed)|null $transport         Optional transport override.
+	 */
+	public static function bounded_client(
+		?callable $operation_allowed = null,
+		int $max_response_bytes = 262144,
+		float $default_timeout = 15.0,
+		?callable $transport = null
+	): BoundedHttpClient {
+		return new BoundedHttpClient(
+			array( self::ORIGIN ),
+			$max_response_bytes,
+			$default_timeout,
+			array(
+				'Accept'               => 'application/vnd.github+json',
+				'X-GitHub-Api-Version' => self::API_VERSION,
+				'User-Agent'           => 'RAN-Booster',
+			),
+			$transport,
+			$operation_allowed
+		);
+	}
 
 	/**
 	 * Build standard GitHub REST API request headers.
@@ -140,7 +171,9 @@ final class GitHubHttpClient {
 	 * (403 with numeric or HTTP-date retry-after) rate-limit responses.
 	 */
 	public static function is_rate_limited_response( mixed $response, int $status ): bool {
-		return null !== self::rate_limit_classification( $response, $status );
+		$failure = BoundedHttpClient::classify_http_failure( $status, $response );
+
+		return null !== $failure && in_array( $failure->reason, array( 'rate_limited', 'rate_limited_secondary' ), true );
 	}
 
 	/**
@@ -170,15 +203,8 @@ final class GitHubHttpClient {
 		if ( $status >= 200 && $status < 300 ) {
 			return 'ok';
 		}
-		if ( 401 === $status ) {
-			return 'credential_rejected';
-		}
-		$rate_limit = self::rate_limit_classification( $response, $status );
-		if ( null !== $rate_limit ) {
-			return $rate_limit;
-		}
-		if ( 403 === $status ) {
-			return 'permission_denied';
+		if ( 400 === $status ) {
+			return 'bad_request';
 		}
 		if ( 404 === $status ) {
 			return 'not_found';
@@ -189,20 +215,22 @@ final class GitHubHttpClient {
 		if ( 422 === $status ) {
 			return 'unprocessable';
 		}
-		if ( 400 === $status ) {
-			return 'bad_request';
-		}
-		if ( self::is_redirect_status( $status ) ) {
-			return 'redirect_blocked';
-		}
-		if ( $status >= 400 && $status < 500 ) {
-			return 'http_4xx_other';
-		}
-		if ( $status >= 500 && $status <= 599 ) {
-			return 'http_5xx';
+
+		$failure = BoundedHttpClient::classify_http_failure( $status, $response );
+		if ( null === $failure ) {
+			return 'ok';
 		}
 
-		return 'response_invalid';
+		return match ( $failure->reason ) {
+			'credential_rejected'    => 'credential_rejected',
+			'rate_limited'           => 'rate_limited',
+			'rate_limited_secondary' => 'rate_limited_secondary',
+			'permission_denied'      => 'permission_denied',
+			'redirect_blocked'       => 'redirect_blocked',
+			'http_5xx'               => 'http_5xx',
+			'response_invalid'       => 'response_invalid',
+			default                  => $status >= 400 && $status < 500 ? 'http_4xx_other' : 'response_invalid',
+		};
 	}
 
 	public static function http_failure_reason( int $status ): string {
@@ -219,46 +247,14 @@ final class GitHubHttpClient {
 	 * converting RFC 9110 IMF-fixdate strings relative to $now.
 	 */
 	public static function rate_limit_retry_after( #[\SensitiveParameter] mixed $response, ?int $now = null ): ?int {
-		if ( ! is_array( $response ) ) {
-			return null;
-		}
-
-		$resolved = null;
-		foreach ( self::retry_after_values( $response ) as $value ) {
-			$seconds = self::rate_limit_integer( $value, self::MAX_RETRY_AFTER, true );
-			if ( null === $seconds ) {
-				$retry_at = self::parse_http_date( $value );
-				if ( null !== $retry_at ) {
-					$delta = $retry_at->getTimestamp() - ( $now ?? time() );
-					if ( $delta >= 1 ) {
-						$seconds = min( self::MAX_RETRY_AFTER, $delta );
-					}
-				}
-			}
-			if ( null !== $seconds && ( null === $resolved || $seconds > $resolved ) ) {
-				$resolved = $seconds;
-			}
-		}
-
-		return $resolved;
+		return BoundedHttpClient::classify_http_failure( 429, $response, now: $now )?->retry_after;
 	}
 
 	/**
 	 * Parse X-RateLimit-Reset as a positive Unix timestamp.
 	 */
 	public static function rate_limit_reset_at( #[\SensitiveParameter] mixed $response ): ?int {
-		if ( ! is_array( $response ) ) {
-			return null;
-		}
-
-		foreach ( self::split_comma_values( self::response_header_values( $response, 'x-ratelimit-reset' ) ) as $value ) {
-			$reset = self::rate_limit_integer( $value, PHP_INT_MAX, false );
-			if ( null !== $reset ) {
-				return $reset;
-			}
-		}
-
-		return null;
+		return BoundedHttpClient::classify_http_failure( 429, $response )?->reset_at;
 	}
 
 	/**
@@ -268,49 +264,15 @@ final class GitHubHttpClient {
 	 * @return 'blocked_by_site'|'http_timeout'|'dns_failed'|'tls_failed'|'transport_other'
 	 */
 	public static function transport_reason( #[\SensitiveParameter] mixed $error ): string {
-		if ( ! is_object( $error ) ) {
-			return 'transport_other';
-		}
+		$reason = BoundedHttpClient::classify_wp_error( $error )->reason;
 
-		$code = is_callable( array( $error, 'get_error_code' ) ) ? $error->get_error_code() : null;
-		if ( is_string( $code ) ) {
-			if ( 'http_request_not_executed' === $code ) {
-				return 'blocked_by_site';
-			}
-			$lower_code = strtolower( $code );
-			if ( in_array( $lower_code, array( 'http_request_timed_out', 'http_timeout', 'curl_timeout', 'operation_timedout' ), true ) ) {
-				return 'http_timeout';
-			}
-			if ( in_array( $lower_code, array( 'http_dns_failed', 'dns_failed', 'couldnt_resolve_host' ), true ) ) {
-				return 'dns_failed';
-			}
-			if ( in_array( $lower_code, array( 'http_tls_failed', 'tls_failed', 'ssl_error', 'ssl_connect_error' ), true ) ) {
-				return 'tls_failed';
-			}
-		}
-
-		$message = is_callable( array( $error, 'get_error_message' ) ) ? $error->get_error_message() : null;
-		if ( ! is_string( $message ) || '' === trim( $message ) ) {
-			return 'transport_other';
-		}
-
-		if ( 1 === preg_match( '/\bcurl\s+error\s+28\b|\btimed\s*out\b|\btimeout\b/i', $message ) ) {
-			return 'http_timeout';
-		}
-		if ( 1 === preg_match( '/\bcurl\s+error\s+(?:5|6)\b|could\s+not\s+resolve|name\s+or\s+service\s+not\s+known|\bgetaddrinfo\b/i', $message ) ) {
-			return 'dns_failed';
-		}
-		if ( 1 === preg_match( '/\bcurl\s+error\s+(?:35|51|53|54|58|59|60|66|77|80|83|90|91)\b|\bssl\s+certificate\b|\bssl:\s|\btls\b/i', $message ) ) {
-			return 'tls_failed';
-		}
-
-		return 'transport_other';
+		return in_array( $reason, array( 'blocked_by_site', 'http_timeout', 'dns_failed', 'tls_failed', 'transport_other' ), true )
+			? $reason
+			: 'transport_other';
 	}
 
 	public static function http_source_code( #[\SensitiveParameter] mixed $error ): ?string {
-		$code = is_object( $error ) && is_callable( array( $error, 'get_error_code' ) ) ? $error->get_error_code() : null;
-
-		return is_string( $code ) ? 'wp_http.' . $code : null;
+		return BoundedHttpClient::classify_wp_error( $error )->source_code;
 	}
 
 	public static function is_wp_error_response( mixed $response ): bool {
@@ -452,155 +414,6 @@ final class GitHubHttpClient {
 		}
 
 		return array();
-	}
-
-	/**
-	 * Classify a GitHub response as primary (`rate_limited`), secondary (`rate_limited_secondary`),
-	 * or not rate limited (`null`).
-	 *
-	 * @return 'rate_limited'|'rate_limited_secondary'|null
-	 */
-	private static function rate_limit_classification( mixed $response, int $status ): ?string {
-		if ( 429 !== $status && 403 !== $status ) {
-			return null;
-		}
-
-		$has_zero_remaining     = false;
-		$has_positive_remaining = false;
-		foreach ( self::split_comma_values( self::response_header_values( $response, 'x-ratelimit-remaining' ) ) as $remaining ) {
-			$trimmed = trim( $remaining );
-			if ( '0' === $trimmed ) {
-				$has_zero_remaining = true;
-			} elseif ( 1 === preg_match( '/\A[1-9][0-9]*\z/', $trimmed ) ) {
-				$has_positive_remaining = true;
-			}
-		}
-
-		$has_retry_after = self::has_valid_retry_after( $response );
-
-		if ( 403 === $status ) {
-			if ( $has_zero_remaining ) {
-				return 'rate_limited';
-			}
-
-			return $has_retry_after ? 'rate_limited_secondary' : null;
-		}
-
-		if ( $has_zero_remaining ) {
-			return 'rate_limited';
-		}
-		if ( $has_positive_remaining && $has_retry_after ) {
-			return 'rate_limited_secondary';
-		}
-
-		return 'rate_limited';
-	}
-
-	private static function has_valid_retry_after( mixed $response ): bool {
-		foreach ( self::retry_after_values( $response ) as $value ) {
-			$trimmed = trim( $value );
-			if ( '' === $trimmed ) {
-				continue;
-			}
-			if ( 1 === preg_match( '/\A\d+\z/', $trimmed ) || null !== self::parse_http_date( $trimmed ) ) {
-				return true;
-			}
-		}
-
-		return false;
-	}
-
-	/**
-	 * Extract individual Retry-After values even when a Requests header dictionary
-	 * joined repeated headers with commas, while keeping HTTP-date commas intact.
-	 *
-	 * @return list<string>
-	 */
-	private static function retry_after_values( mixed $response ): array {
-		$values = array();
-		foreach ( self::response_header_values( $response, 'retry-after' ) as $raw ) {
-			$trimmed = trim( $raw );
-			if ( '' === $trimmed ) {
-				continue;
-			}
-			if ( ! str_contains( $trimmed, ',' ) || null !== self::parse_http_date( $trimmed ) ) {
-				$values[] = $trimmed;
-				continue;
-			}
-			$parts = preg_split( '/,(?!\s*\d{2}\s+[A-Za-z]{3}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT)/', $trimmed );
-			if ( ! is_array( $parts ) ) {
-				$values[] = $trimmed;
-				continue;
-			}
-			foreach ( $parts as $part ) {
-				$candidate = trim( $part );
-				if ( '' !== $candidate ) {
-					$values[] = $candidate;
-				}
-			}
-		}
-
-		return $values;
-	}
-
-	/**
-	 * Split comma-joined numeric/token header lines into individual trimmed values.
-	 *
-	 * @param list<string> $raw_values
-	 * @return list<string>
-	 */
-	private static function split_comma_values( array $raw_values ): array {
-		$values = array();
-		foreach ( $raw_values as $raw ) {
-			foreach ( explode( ',', $raw ) as $part ) {
-				$trimmed = trim( $part );
-				if ( '' !== $trimmed ) {
-					$values[] = $trimmed;
-				}
-			}
-		}
-
-		return $values;
-	}
-
-	private static function parse_http_date( string $value ): ?DateTimeImmutable {
-		$trimmed  = trim( $value );
-		$retry_at = DateTimeImmutable::createFromFormat(
-			'!' . self::HTTP_DATE_FORMAT,
-			$trimmed,
-			new DateTimeZone( 'GMT' )
-		);
-
-		return false !== $retry_at && $retry_at->format( self::HTTP_DATE_FORMAT ) === $trimmed ? $retry_at : null;
-	}
-
-	private static function rate_limit_integer( mixed $value, int $maximum, bool $clamp ): ?int {
-		if ( ! is_string( $value ) ) {
-			return null;
-		}
-		$trimmed = trim( $value );
-		if ( 1 !== preg_match( '/\A[0-9]+\z/', $trimmed ) ) {
-			return null;
-		}
-		$normalized = ltrim( $trimmed, '0' );
-		if ( '' === $normalized ) {
-			return null;
-		}
-		$number = filter_var(
-			$normalized,
-			FILTER_VALIDATE_INT,
-			array(
-				'options' => array(
-					'min_range' => 1,
-					'max_range' => $maximum,
-				),
-			)
-		);
-		if ( false !== $number ) {
-			return $number;
-		}
-
-		return $clamp ? $maximum : null;
 	}
 
 	/**

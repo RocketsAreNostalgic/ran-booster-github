@@ -1,4 +1,9 @@
 <?php
+/**
+ * Fixed-origin GitHub client for repository-webhook-management/4 backed by StatelessWebhookLifecycleRunner.
+ *
+ * @package RAN\BoosterGitHubProvider
+ */
 
 declare(strict_types=1);
 
@@ -6,9 +11,12 @@ namespace RAN\BoosterGitHubProvider\V1;
 
 use JsonException;
 use RAN\RepositoryProvider\RepositoryWebhookOperationResult;
+use RAN\RepositoryProvider\Support\StatelessWebhookLifecycleRunner;
 use RuntimeException;
 
-/** Fixed-origin GitHub client for repository-webhook-management/4. */
+/**
+ * GitHub webhook lifecycle client delegating preflight, matching, readback, and compensation to StatelessWebhookLifecycleRunner.
+ */
 final class RepositoryWebhookClient {
 
 	public function __construct( private ?\Closure $assert_operation = null ) {}
@@ -28,53 +36,7 @@ final class RepositoryWebhookClient {
 		#[\SensitiveParameter] string $secret,
 		?string $credential_kind = null
 	): RepositoryWebhookOperationResult {
-		$deadline = microtime( true ) + self::TOTAL_TIMEOUT;
-		$prepared = $this->prepare( $repository_id, $repository, $callback_url, $token, $deadline, '', $credential_kind );
-		if ( $prepared instanceof RepositoryWebhookOperationResult ) {
-			return $prepared;
-		}
-
-		$fine_grained = $prepared['fine_grained'];
-		$match        = $prepared['match'];
-		if ( null === $match ) {
-			$created = $this->request( 'POST', $this->hooks_path( $repository ), $token, $this->payload( $callback_url, $secret ), self::READ_BYTES, $deadline );
-			if ( 201 !== $created['status'] ) {
-				return $this->failure_result( $created, 'setup_failed_ambiguous', null, '', false, $fine_grained );
-			}
-			$created_hook = $this->decode_hook( $created['body'] );
-			$hook_id      = $this->hook_id( $created_hook );
-			if ( null === $hook_id ) {
-				return $this->uncertain( 'setup_response_invalid' );
-			}
-			$readback = $this->request( 'GET', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
-			$hook     = 200 === $readback['status'] ? $this->decode_hook( $readback['body'] ) : null;
-			if ( null !== $hook && hash_equals( $hook_id, (string) $this->hook_id( $hook ) ) ) {
-				return $this->configured_result( $hook, $this->configuration( $hook, $callback_url ), 'configured_pending_delivery' );
-			}
-			$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
-			$absent  = $this->request( 'GET', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
-			if ( 204 === $deleted['status'] && 404 === $absent['status'] ) {
-				return $this->result( 'failed', 'setup_compensated', $hook_id, $this->unknown_configuration(), 'absent', 'The unusable remote hook was removed; setup may be tried again.' );
-			}
-
-			return $this->result( 'partial', 'setup_compensation_incomplete', $hook_id, $this->unknown_configuration(), 'unknown', 'Inspect the identified remote hook before retrying.' );
-		}
-
-		$hook_id = $this->hook_id( $match[0] );
-		if ( null === $hook_id ) {
-			return $this->refused_before_change( 'hook_inventory_invalid' );
-		}
-		$updated = $this->request( 'PATCH', $this->hook_path( $repository, $hook_id ), $token, $this->payload( $callback_url, $secret ), self::READ_BYTES, $deadline );
-		if ( 200 !== $updated['status'] ) {
-			return $this->failure_result( $updated, 'reconfigure_failed_ambiguous', $hook_id, '', false, $fine_grained );
-		}
-		$readback = $this->request( 'GET', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
-		$hook     = 200 === $readback['status'] ? $this->decode_hook( $readback['body'] ) : null;
-		if ( null === $hook || ! hash_equals( $hook_id, (string) $this->hook_id( $hook ) ) ) {
-			return $this->uncertain( 'reconfigure_readback_unavailable', $hook_id );
-		}
-
-		return $this->configured_result( $hook, $this->configuration( $hook, $callback_url ), 'repaired_pending_delivery' );
+		return $this->runner( $token, $credential_kind, '' )->upsert( $repository_id, $repository, $callback_url, null, $secret );
 	}
 
 	public function check(
@@ -84,32 +46,7 @@ final class RepositoryWebhookClient {
 		#[\SensitiveParameter] string $token,
 		?string $credential_kind = null
 	): RepositoryWebhookOperationResult {
-		$deadline = microtime( true ) + self::TOTAL_TIMEOUT;
-		$prepared = $this->prepare( $repository_id, $repository, $callback_url, $token, $deadline, '', $credential_kind );
-		if ( $prepared instanceof RepositoryWebhookOperationResult ) {
-			return $prepared;
-		}
-
-		$match = $prepared['match'];
-		if ( null === $match ) {
-			return $this->result( 'succeeded', 'hook_absent', null, $this->unknown_configuration(), 'absent', 'No webhook for this site is configured on GitHub.' );
-		}
-
-		$hook_id       = $this->hook_id( $match[0] );
-		$configuration = $match[1];
-		$state         = $this->configuration_state( $match[0], $configuration );
-		if ( null === $hook_id || 'unknown' === $state ) {
-			return $this->result( 'failed', 'hook_readback_invalid', $hook_id, $configuration, 'unknown', 'Inspect the remote hook before relying on it.' );
-		}
-
-		return $this->result(
-			'succeeded',
-			'mismatched' === $state ? 'configuration_drift' : 'configuration_confirmed',
-			$hook_id,
-			$configuration,
-			'unknown',
-			'mismatched' === $state ? 'Repair the webhook before relying on it.' : 'A correctly signed inbound delivery is still required for verification.'
-		);
+		return $this->runner( $token, $credential_kind, '' )->check( $repository_id, $repository, $callback_url, null );
 	}
 
 	public function ping(
@@ -119,33 +56,7 @@ final class RepositoryWebhookClient {
 		#[\SensitiveParameter] string $token,
 		?string $credential_kind = null
 	): RepositoryWebhookOperationResult {
-		$deadline = microtime( true ) + self::TOTAL_TIMEOUT;
-		$prepared = $this->prepare( $repository_id, $repository, $callback_url, $token, $deadline, '', $credential_kind );
-		if ( $prepared instanceof RepositoryWebhookOperationResult ) {
-			return $prepared;
-		}
-
-		$match = $prepared['match'];
-		if ( null === $match ) {
-			return $this->result( 'failed', 'hook_absent', null, $this->unknown_configuration(), 'absent', 'No webhook for this site is configured on GitHub.' );
-		}
-
-		$hook_id       = $this->hook_id( $match[0] );
-		$configuration = $match[1];
-		$state         = $this->configuration_state( $match[0], $configuration );
-		if ( null === $hook_id || 'unknown' === $state ) {
-			return $this->result( 'failed', 'hook_readback_invalid', $hook_id, $configuration, 'unknown', 'Inspect the remote hook before sending a ping.' );
-		}
-		if ( 'mismatched' === $state ) {
-			return $this->result( 'failed', 'hook_ownership_mismatch', $hook_id, $configuration, 'unknown', 'The remote hook does not match this site. Repair it before sending a ping.' );
-		}
-
-		$ping = $this->request( 'POST', $this->hook_path( $repository, $hook_id ) . '/pings', $token, array(), self::READ_BYTES, $deadline );
-		if ( 200 > $ping['status'] || 300 <= $ping['status'] ) {
-			return $this->failure_result( $ping, 'ping_request_failed_ambiguous', $hook_id, '', false, $prepared['fine_grained'] );
-		}
-
-		return $this->result( 'succeeded', 'ping_requested', $hook_id, $configuration, 'unknown', 'GitHub accepted the ping request. Only an authenticated inbound delivery can verify the signing secret.' );
+		return $this->runner( $token, $credential_kind, '' )->ping( $repository_id, $repository, $callback_url, null );
 	}
 
 	public function delete(
@@ -155,109 +66,175 @@ final class RepositoryWebhookClient {
 		#[\SensitiveParameter] string $token,
 		?string $credential_kind = null
 	): RepositoryWebhookOperationResult {
-		$deadline = microtime( true ) + self::TOTAL_TIMEOUT;
-		$prepared = $this->prepare( $repository_id, $repository, $callback_url, $token, $deadline, self::REMOVE_BY_HAND, $credential_kind );
-		if ( $prepared instanceof RepositoryWebhookOperationResult ) {
-			return $prepared;
+		$last_readback_failure = null;
+		$result                = $this->runner( $token, $credential_kind, self::REMOVE_BY_HAND, $last_readback_failure )
+			->delete( $repository_id, $repository, $callback_url, null );
+		if ( 'remove_readback_unavailable' === $result->code() && $last_readback_failure instanceof RepositoryWebhookOperationResult ) {
+			return $this->remove_readback_unavailable_result( $last_readback_failure, $result->to_array()['hook_id'] );
 		}
 
-		$fine_grained = $prepared['fine_grained'];
-		$match        = $prepared['match'];
-		if ( null === $match ) {
-			return $this->result( 'succeeded', 'absence_confirmed', null, $this->unknown_configuration(), 'absent', 'The remote hook is absent.' );
-		}
+		return $result;
+	}
 
-		$hook_id = $this->hook_id( $match[0] );
-		if ( null === $hook_id ) {
-			return $this->refused_before_change( 'hook_inventory_invalid' );
-		}
+	private function runner(
+		#[\SensitiveParameter] string $token,
+		?string $credential_kind,
+		string $access_suffix,
+		?RepositoryWebhookOperationResult &$last_readback_failure = null
+	): StatelessWebhookLifecycleRunner {
+		$deadline     = microtime( true ) + self::TOTAL_TIMEOUT;
+		$fine_grained = false;
 
-		$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
-		if ( 204 !== $deleted['status'] ) {
-			return $this->failure_result( $deleted, 'remove_failed_ambiguous', $hook_id, self::REMOVE_BY_HAND, false, $fine_grained );
-		}
+		$confirm_repository = function ( string $repository_id, string $repository ) use ( $token, $credential_kind, $access_suffix, $deadline, &$fine_grained ): string|RepositoryWebhookOperationResult {
+			if ( '' === trim( $repository_id ) || strlen( $repository_id ) > 191 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id ) ) {
+				throw new RuntimeException( 'The GitHub repository identity is invalid.', 400 );
+			}
+			$response = $this->request( 'GET', $this->repository_path( $repository ), $token, null, self::READ_BYTES, $deadline );
+			if ( 200 !== $response['status'] ) {
+				return $this->preflight_failure_result( $response, $access_suffix );
+			}
+			$data = json_decode( $response['body'], true, 32, JSON_BIGINT_AS_STRING );
+			if ( ! is_array( $data ) || ! isset( $data['id'] ) || ! is_scalar( $data['id'] ) ) {
+				return $this->result( 'failed', 'response_invalid', null, $this->unknown_configuration(), 'unknown', 'GitHub returned an invalid repository response. Nothing was changed.' );
+			}
+			$actual_id = trim( (string) $data['id'] );
+			if ( ! hash_equals( $repository_id, $actual_id ) ) {
+				return $this->result( 'failed', 'repository_identity_mismatch', null, $this->unknown_configuration(), 'unknown', 'This credential is for a different repository. Nothing was changed.' );
+			}
 
-		$remaining = $this->list_matching_hooks( $repository, $callback_url, $token, $deadline, $fine_grained, '', false );
-		if ( $remaining instanceof RepositoryWebhookOperationResult ) {
-			return $this->remove_readback_unavailable_result( $remaining, $hook_id );
-		}
-		if ( array() !== $remaining ) {
-			return $this->result(
-				'partial',
-				'hook_still_present',
-				$hook_id,
-				$remaining[0][1],
-				'unknown',
-				'The remote webhook is still present on GitHub after removal. Inspect the hook on GitHub or remove it by hand.'
-			);
-		}
+			$scopes       = GitHubHttpClient::response_header( $response['response'], 'x-oauth-scopes' );
+			$fine_grained = $this->is_fine_grained_credential( $token, $credential_kind, $response['response'] );
+			if ( ! $fine_grained ) {
+				$grants = '' === trim( $scopes ) ? array() : array_map( 'trim', explode( ',', strtolower( $scopes ) ) );
+				if ( ! in_array( 'repo', $grants, true ) && ! in_array( 'admin:repo_hook', $grants, true ) ) {
+					return $this->result( 'failed', 'classic_scope_insufficient', null, $this->unknown_configuration(), 'unknown', 'This classic token needs the admin:repo_hook scope. Nothing was changed.' );
+				}
+			}
 
-		return $this->result( 'succeeded', 'absence_confirmed', $hook_id, $this->unknown_configuration(), 'absent', 'The remote hook is absent.' );
+			return $actual_id;
+		};
+
+		$list_hooks = function ( string $repository, ?string $credential_profile_id, bool $pre_mutation ) use ( $token, $access_suffix, $deadline, &$fine_grained, &$last_readback_failure ): array|RepositoryWebhookOperationResult {
+			unset( $credential_profile_id );
+			$records = array();
+			for ( $page = 1; $page <= 3; ++$page ) {
+				$response = $this->request( 'GET', $this->hooks_path( $repository ) . '?per_page=100&page=' . $page, $token, null, self::LIST_PAGE_BYTES, $deadline );
+				if ( 200 !== $response['status'] ) {
+					$failure = $this->failure_result( $response, 'hook_inventory_unavailable', null, $access_suffix, $pre_mutation, $fine_grained );
+					if ( ! $pre_mutation ) {
+						$last_readback_failure = $failure;
+					}
+
+					return $failure;
+				}
+				$hooks = $this->decode_list( $response['body'] );
+				if ( null === $hooks ) {
+					return $pre_mutation ? $this->refused_before_change( 'hook_inventory_invalid' ) : $this->uncertain( 'hook_inventory_invalid' );
+				}
+				foreach ( $hooks as $hook ) {
+					$records[] = $this->hook_record( $hook );
+				}
+				if ( count( $hooks ) < 100 ) {
+					break;
+				}
+				if ( 3 === $page ) {
+					return $pre_mutation ? $this->refused_before_change( 'hook_inventory_incomplete' ) : $this->uncertain( 'hook_inventory_incomplete' );
+				}
+			}
+
+			return $records;
+		};
+
+		$create_hook = function ( string $repository, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $secret ) use ( $token, $deadline, &$fine_grained ): string|RepositoryWebhookOperationResult {
+			unset( $credential_profile_id );
+			$created = $this->request( 'POST', $this->hooks_path( $repository ), $token, $this->payload( $callback_url, $secret ), self::READ_BYTES, $deadline );
+			if ( 201 !== $created['status'] ) {
+				return $this->failure_result( $created, 'setup_failed_ambiguous', null, '', false, $fine_grained );
+			}
+			$hook_id = $this->hook_id( $this->decode_hook( $created['body'] ) );
+
+			return null !== $hook_id ? $hook_id : $this->uncertain( 'setup_response_invalid' );
+		};
+
+		$update_hook = function ( string $repository, string $hook_id, string $callback_url, ?string $credential_profile_id, #[\SensitiveParameter] string $secret ) use ( $token, $deadline, &$fine_grained ): bool|RepositoryWebhookOperationResult {
+			unset( $credential_profile_id );
+			$updated = $this->request( 'PATCH', $this->hook_path( $repository, $hook_id ), $token, $this->payload( $callback_url, $secret ), self::READ_BYTES, $deadline );
+			if ( 200 !== $updated['status'] ) {
+				return $this->failure_result( $updated, 'reconfigure_failed_ambiguous', $hook_id, '', false, $fine_grained );
+			}
+
+			return true;
+		};
+
+		$read_hook = function ( string $repository, string $hook_id, string $callback_url ) use ( $token, $deadline ): array|false|null {
+			$readback = $this->request( 'GET', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
+			if ( 404 === $readback['status'] ) {
+				return false;
+			}
+			$hook = 200 === $readback['status'] ? $this->decode_hook( $readback['body'] ) : null;
+			if ( null === $hook || ! hash_equals( $hook_id, (string) $this->hook_id( $hook ) ) ) {
+				return null;
+			}
+
+			return $this->hook_record( $hook, $callback_url );
+		};
+
+		$delete_hook = function ( string $repository, string $hook_id ) use ( $token, $access_suffix, $deadline, &$fine_grained ): bool|RepositoryWebhookOperationResult {
+			$deleted = $this->request( 'DELETE', $this->hook_path( $repository, $hook_id ), $token, null, self::READ_BYTES, $deadline );
+			if ( 204 !== $deleted['status'] ) {
+				return $this->failure_result( $deleted, 'remove_failed_ambiguous', $hook_id, $access_suffix, false, $fine_grained );
+			}
+
+			return true;
+		};
+
+		$ping_hook = function ( string $repository, string $hook_id ) use ( $token, $deadline, &$fine_grained ): bool|RepositoryWebhookOperationResult {
+			$ping = $this->request( 'POST', $this->hook_path( $repository, $hook_id ) . '/pings', $token, array(), self::READ_BYTES, $deadline );
+			if ( 200 > $ping['status'] || 300 <= $ping['status'] ) {
+				return $this->failure_result( $ping, 'ping_request_failed_ambiguous', $hook_id, '', false, $fine_grained );
+			}
+
+			return true;
+		};
+
+		$assert = $this->assert_operation;
+
+		return new StatelessWebhookLifecycleRunner(
+			$confirm_repository,
+			$list_hooks,
+			$create_hook,
+			$update_hook,
+			$read_hook,
+			$delete_hook,
+			$ping_hook,
+			operation_allowed: null === $assert ? null : static function () use ( $assert ): bool {
+				$assert();
+				return true;
+			},
+			clock: fn (): string => $this->now()
+		);
 	}
 
 	/**
-	 * Shared read-only preamble for all v4 actions:
-	 * 1. Confirm repository identity and classic token scope via GET /repos/{owner}/{repo}.
-	 * 2. Read the complete hook list (up to 3 pages) and match byte-for-byte on callback URL.
-	 * 3. Fail closed when more than one hook matches.
+	 * Convert one decoded GitHub hook payload into a StatelessWebhookLifecycleRunner record.
 	 *
-	 * @return RepositoryWebhookOperationResult|array{fine_grained:bool,match:array{0:array<string,mixed>,1:array{endpoint:string,events:string,content_type:string,active:string}}|null}
+	 * @param array<string, mixed> $hook
+	 * @return array{id:?string,url:?string,configuration:array{endpoint:string,events:string,content_type:string,active:string},extra_state:'matched'|'mismatched'|'unknown'}
 	 */
-	private function prepare(
-		string $repository_id,
-		string $repository,
-		string $callback_url,
-		#[\SensitiveParameter] string $token,
-		float $deadline,
-		string $access_suffix = '',
-		?string $credential_kind = null
-	): RepositoryWebhookOperationResult|array {
-		if ( '' === trim( $repository_id ) || strlen( $repository_id ) > 191 || 1 === preg_match( '/[\x00-\x1F\x7F]/', $repository_id ) ) {
-			throw new RuntimeException( 'The GitHub repository identity is invalid.', 400 );
-		}
-
-		$response = $this->request( 'GET', $this->repository_path( $repository ), $token, null, self::READ_BYTES, $deadline );
-		if ( 200 !== $response['status'] ) {
-			return $this->preflight_failure_result( $response, $access_suffix );
-		}
-
-		$data = json_decode( $response['body'], true, 32, JSON_BIGINT_AS_STRING );
-		if ( ! is_array( $data ) || ! isset( $data['id'] ) || ! is_scalar( $data['id'] ) ) {
-			return $this->result( 'failed', 'response_invalid', null, $this->unknown_configuration(), 'unknown', 'GitHub returned an invalid repository response. Nothing was changed.' );
-		}
-		if ( ! hash_equals( $repository_id, trim( (string) $data['id'] ) ) ) {
-			return $this->result( 'failed', 'repository_identity_mismatch', null, $this->unknown_configuration(), 'unknown', 'This credential is for a different repository. Nothing was changed.' );
-		}
-
-		$scopes       = GitHubHttpClient::response_header( $response['response'], 'x-oauth-scopes' );
-		$fine_grained = $this->is_fine_grained_credential( $token, $credential_kind, $response['response'] );
-		if ( ! $fine_grained ) {
-			$grants = '' === trim( $scopes ) ? array() : array_map( 'trim', explode( ',', strtolower( $scopes ) ) );
-			if ( ! in_array( 'repo', $grants, true ) && ! in_array( 'admin:repo_hook', $grants, true ) ) {
-				return $this->result( 'failed', 'classic_scope_insufficient', null, $this->unknown_configuration(), 'unknown', 'This classic token needs the admin:repo_hook scope. Nothing was changed.' );
-			}
-		}
-
-		$matches = $this->list_matching_hooks( $repository, $callback_url, $token, $deadline, $fine_grained, $access_suffix, true );
-		if ( $matches instanceof RepositoryWebhookOperationResult ) {
-			return $matches;
-		}
-		if ( 1 < count( $matches ) ) {
-			return $this->refused_before_change( 'matching_hooks_ambiguous' );
-		}
+	private function hook_record( array $hook, ?string $callback_url = null ): array {
+		$config = is_array( $hook['config'] ?? null ) ? $hook['config'] : array();
+		$url    = is_string( $config['url'] ?? null ) ? $config['url'] : null;
 
 		return array(
-			'fine_grained' => $fine_grained,
-			'match'        => $matches[0] ?? null,
+			'id'            => $this->hook_id( $hook ),
+			'url'           => $url,
+			'configuration' => $this->configuration( $hook, $callback_url ?? ( $url ?? '' ) ),
+			'extra_state'   => $this->ssl_verification( $hook ),
 		);
 	}
 
 	/**
 	 * Determine whether the token is a fine-grained PAT rather than a classic/OAuth token.
-	 *
-	 * Prefers authoritative token prefixes and explicit Booster credential metadata so a
-	 * zero-scope classic PAT (whose X-OAuth-Scopes header is empty) is never misclassified
-	 * as fine-grained.
 	 */
 	private function is_fine_grained_credential( #[\SensitiveParameter] string $token, ?string $credential_kind, #[\SensitiveParameter] mixed $response ): bool {
 		if ( str_starts_with( $token, 'github_pat_' ) ) {
@@ -274,45 +251,6 @@ final class RepositoryWebhookClient {
 		}
 
 		return ! GitHubHttpClient::has_response_header( $response, 'x-oauth-scopes' );
-	}
-
-	/**
-	 * @return RepositoryWebhookOperationResult|list<array{0:array<string,mixed>,1:array{endpoint:string,events:string,content_type:string,active:string}}>
-	 */
-	private function list_matching_hooks(
-		string $repository,
-		string $callback_url,
-		#[\SensitiveParameter] string $token,
-		float $deadline,
-		bool $fine_grained,
-		string $access_suffix,
-		bool $nothing_changed
-	): RepositoryWebhookOperationResult|array {
-		$matches = array();
-		for ( $page = 1; $page <= 3; ++$page ) {
-			$response = $this->request( 'GET', $this->hooks_path( $repository ) . '?per_page=100&page=' . $page, $token, null, self::LIST_PAGE_BYTES, $deadline );
-			if ( 200 !== $response['status'] ) {
-				return $this->failure_result( $response, 'hook_inventory_unavailable', null, $access_suffix, $nothing_changed, $fine_grained );
-			}
-			$hooks = $this->decode_list( $response['body'] );
-			if ( null === $hooks ) {
-				return $nothing_changed ? $this->refused_before_change( 'hook_inventory_invalid' ) : $this->uncertain( 'hook_inventory_invalid' );
-			}
-			foreach ( $hooks as $hook ) {
-				$configuration = $this->configuration( $hook, $callback_url );
-				if ( 'matched' === $configuration['endpoint'] ) {
-					$matches[] = array( $hook, $configuration );
-				}
-			}
-			if ( count( $hooks ) < 100 ) {
-				break;
-			}
-			if ( 3 === $page ) {
-				return $nothing_changed ? $this->refused_before_change( 'hook_inventory_incomplete' ) : $this->uncertain( 'hook_inventory_incomplete' );
-			}
-		}
-
-		return $matches;
 	}
 
 	/**
@@ -441,7 +379,6 @@ final class RepositoryWebhookClient {
 
 	/** @return list<array<string,mixed>>|null */
 	private function decode_list( string $body ): ?array {
-		// Preserve the JSON shape before converting hook fields to associative arrays.
 		$raw = json_decode( $body, false, 32, JSON_BIGINT_AS_STRING );
 		if ( ! is_array( $raw ) ) {
 			return null;
@@ -484,26 +421,6 @@ final class RepositoryWebhookClient {
 	}
 
 	/**
-	 * Combine Core's 4-key configuration map with GitHub's `config.insecure_ssl` verification check without expanding Core's result contract.
-	 *
-	 * @param array<string,mixed>                                                 $hook
-	 * @param array{endpoint:string,events:string,content_type:string,active:string} $configuration
-	 * @return 'matched'|'mismatched'|'unknown'
-	 */
-	private function configuration_state( array $hook, array $configuration ): string {
-		$values   = array_values( $configuration );
-		$values[] = $this->ssl_verification( $hook );
-		if ( in_array( 'unknown', $values, true ) ) {
-			return 'unknown';
-		}
-		if ( in_array( 'mismatched', $values, true ) ) {
-			return 'mismatched';
-		}
-
-		return 'matched';
-	}
-
-	/**
 	 * Evaluate GitHub's `config.insecure_ssl` setting (`'0'` / `0` means TLS verification is enabled).
 	 *
 	 * @param array<string,mixed> $hook
@@ -542,28 +459,7 @@ final class RepositoryWebhookClient {
 	}
 
 	/**
-	 * Map a post-mutation webhook readback into succeeded, partial drift, or ambiguous invalid result.
-	 *
-	 * @param array<string,mixed>                                                 $hook
-	 * @param array{endpoint:string,events:string,content_type:string,active:string} $configuration
-	 */
-	private function configured_result( array $hook, array $configuration, string $success_code ): RepositoryWebhookOperationResult {
-		$hook_id = $this->hook_id( $hook );
-		$state   = $this->configuration_state( $hook, $configuration );
-		if ( null === $hook_id || 'unknown' === $state ) {
-			return $this->uncertain( 'configuration_readback_invalid', $hook_id );
-		}
-		if ( 'mismatched' === $state ) {
-			return $this->result( 'partial', 'configuration_readback_mismatch', $hook_id, $configuration, 'unknown', 'Inspect the identified remote hook before retrying.' );
-		}
-		return $this->result( 'succeeded', $success_code, $hook_id, $configuration, 'configured_pending_delivery', 'Send a correctly signed push delivery before treating the hook as verified.' );
-	}
-
-	/**
-	 * Reports a failed /hooks* request by what the response proves. Anything not listed keeps the
-	 * caller's ambiguous fallback code, unless the request ran before any mutation, which cannot
-	 * have changed anything. The access suffix is appended only to the results that mean the
-	 * credential cannot act on the repository.
+	 * Reports a failed /hooks* request by what the response proves.
 	 *
 	 * @param array{status:int,body:string,response:mixed,transport_error:?string} $response
 	 */
@@ -666,13 +562,9 @@ final class RepositoryWebhookClient {
 		return $this->result( 'failed', $code, null, $this->unknown_configuration(), 'unknown', 'Inspect the provider state before retrying; automatic retry is disabled.' );
 	}
 
-	/**
-	 * Keep post-delete readback failure ambiguous while preserving typed transport/rate-limit cause
-	 * and bounded retry guidance within the API 16 `RepositoryWebhookOperationResult` value object.
-	 */
 	private function remove_readback_unavailable_result(
 		RepositoryWebhookOperationResult $readback_failure,
-		string $hook_id
+		?string $hook_id
 	): RepositoryWebhookOperationResult {
 		if ( in_array(
 			$readback_failure->code(),
