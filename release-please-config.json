@@ -13,6 +13,9 @@
       "package-name": "ran/booster-github-provider",
       "changelog-path": "CHANGELOG.md",
       "initial-version": "0.1.0-beta.1",
+      "extra-files": [
+        "src/GitHubProvider.php"
+      ],
       "changelog-sections": [
         {
           "type": "feat",

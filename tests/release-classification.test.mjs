@@ -8,6 +8,7 @@ import test from "node:test";
 import {
   assertReleaseClassification,
   classifyTitle,
+  isReleasePleaseVersionBumpOnly,
   productionRequirementsChanged,
   releaseSignificantChange,
   runCli,
@@ -188,6 +189,107 @@ test("CLI classifies only merge-base-to-head changes when the base branch advanc
       RAN_RELEASE_PR_TITLE: "Update docs",
     });
     assert.deepEqual(result, { required: false, classification: null });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI admits Release Please PACKAGE_VERSION bump in src/GitHubProvider.php but rejects extra code edits or manifest mismatch", () => {
+  const baseProvider = "<?php\nfinal class GitHubProvider {\n\tpublic const PACKAGE_VERSION = '1.0.0-beta.39'; // x-release-please-version\n}\n";
+  const bumpedProvider = "<?php\nfinal class GitHubProvider {\n\tpublic const PACKAGE_VERSION = '1.0.0-beta.40'; // x-release-please-version\n}\n";
+  const dirtyProvider = "<?php\nfinal class GitHubProvider {\n\tpublic const PACKAGE_VERSION = '1.0.0-beta.40'; // x-release-please-version\n\tpublic const EXTRA = 1;\n}\n";
+
+  assert.equal(isReleasePleaseVersionBumpOnly({ baseSource: baseProvider, headSource: bumpedProvider, manifestVersion: "1.0.0-beta.40" }), true);
+  assert.equal(isReleasePleaseVersionBumpOnly({ baseSource: baseProvider, headSource: dirtyProvider, manifestVersion: "1.0.0-beta.40" }), false);
+  assert.equal(isReleasePleaseVersionBumpOnly({ baseSource: baseProvider, headSource: bumpedProvider, manifestVersion: "1.0.0-beta.39" }), false);
+
+  const root = mkdtempSync(join(tmpdir(), "provider-release-classification-version-bump-"));
+  try {
+    git(root, ["init", "--initial-branch=main"]);
+    git(root, ["config", "user.name", "Release Test"]);
+    git(root, ["config", "user.email", "release@example.invalid"]);
+    execFileSync("mkdir", ["-p", join(root, "src")]);
+    writeJson(join(root, "composer.json"), baseComposer);
+    writeJson(join(root, "release-please-config.json"), releaseConfig);
+    writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.39" });
+    writeFileSync(join(root, "src", "GitHubProvider.php"), baseProvider);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "chore: base"]);
+    const baseSha = git(root, ["rev-parse", "HEAD"]);
+
+    // Verified Release Please PR with matching title and manifest passes without driving another release.
+    writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.40" });
+    writeFileSync(join(root, "src", "GitHubProvider.php"), bumpedProvider);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "chore(main): release 1.0.0-beta.40"]);
+    const cleanBumpSha = git(root, ["rev-parse", "HEAD"]);
+    assert.deepEqual(
+      runCli(root, {
+        RAN_RELEASE_BASE_SHA: baseSha,
+        RAN_RELEASE_HEAD_SHA: cleanBumpSha,
+        RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.40",
+        RAN_RELEASE_PLEASE_PR: "true",
+      }),
+      { required: false, classification: null },
+    );
+
+    // Ordinary PR (RAN_RELEASE_PLEASE_PR unset or false) fails closed even if manifest and PACKAGE_VERSION match.
+    for (const ordinaryEnv of [
+      { RAN_RELEASE_PR_TITLE: "chore: bump version" },
+      { RAN_RELEASE_PR_TITLE: "docs: bump version", RAN_RELEASE_PLEASE_PR: "false" },
+      { RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.40", RAN_RELEASE_PLEASE_PR: "false" },
+    ]) {
+      assert.throws(
+        () => runCli(root, {
+          RAN_RELEASE_BASE_SHA: baseSha,
+          RAN_RELEASE_HEAD_SHA: cleanBumpSha,
+          ...ordinaryEnv,
+        }),
+        /release-significant provider changes require/,
+      );
+    }
+
+    // Even when RAN_RELEASE_PLEASE_PR is true, a non-release title fails closed.
+    assert.throws(
+      () => runCli(root, {
+        RAN_RELEASE_BASE_SHA: baseSha,
+        RAN_RELEASE_HEAD_SHA: cleanBumpSha,
+        RAN_RELEASE_PR_TITLE: "chore: unexpected title",
+        RAN_RELEASE_PLEASE_PR: "true",
+      }),
+      /release-significant provider changes require/,
+    );
+
+    // Mismatched manifest fails closed on chore title even for Release Please PRs.
+    writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.41" });
+    git(root, ["add", ".release-please-manifest.json"]);
+    git(root, ["commit", "-m", "chore: mismatch manifest"]);
+    const mismatchSha = git(root, ["rev-parse", "HEAD"]);
+    assert.throws(
+      () => runCli(root, {
+        RAN_RELEASE_BASE_SHA: baseSha,
+        RAN_RELEASE_HEAD_SHA: mismatchSha,
+        RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.41",
+        RAN_RELEASE_PLEASE_PR: "true",
+      }),
+      /release-significant provider changes require/,
+    );
+
+    // Any extra code edit alongside version bump fails closed even for Release Please PRs.
+    writeJson(join(root, ".release-please-manifest.json"), { ".": "1.0.0-beta.40" });
+    writeFileSync(join(root, "src", "GitHubProvider.php"), dirtyProvider);
+    git(root, ["add", "."]);
+    git(root, ["commit", "-m", "chore: sneak code edit"]);
+    const dirtySha = git(root, ["rev-parse", "HEAD"]);
+    assert.throws(
+      () => runCli(root, {
+        RAN_RELEASE_BASE_SHA: baseSha,
+        RAN_RELEASE_HEAD_SHA: dirtySha,
+        RAN_RELEASE_PR_TITLE: "chore(main): release 1.0.0-beta.40",
+        RAN_RELEASE_PLEASE_PR: "true",
+      }),
+      /release-significant provider changes require/,
+    );
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
