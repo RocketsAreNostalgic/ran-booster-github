@@ -6,7 +6,7 @@ Release Please owns version selection, changelog generation, the managed release
 
 ## Normal development
 
-Ordinary pull requests follow the protected repository merge policy. Changes under `src/` or to production Composer requirements remain release-significant for this package and must use a visible release-driving Conventional Commit type from `release-please-config.json` (`feat`, `fix`, `perf`, or `revert`) or an explicit breaking `!` classification. The only exception is a verified canonical Release Please PR whose sole change in `src/GitHubProvider.php` updates `PACKAGE_VERSION` to match `.release-please-manifest.json`.
+Ordinary pull requests follow the protected repository merge policy. Changes under `src/` or to production Composer requirements remain release-significant for this package and must use a visible release-driving Conventional Commit type from `release-please-config.json` (`feat`, `fix`, `perf`, or `revert`) or an explicit breaking `!` classification. The only exception is a Release Please pull request whose one change under `src/` sets `PACKAGE_VERSION` in `src/GitHubProvider.php` to match `.release-please-manifest.json`.
 
 The terminal `quality` check enforces that package-specific rule. Classification uses merge-base-to-head changes so unrelated later changes on `main` are not attributed to an older pull request.
 
@@ -18,8 +18,6 @@ The terminal `quality` check enforces that package-specific rule. Classification
 4. The `workflow_dispatch` CI path fails closed unless the dispatched ref is exactly the canonical bot-owned Release Please PR. It resolves that PR's exact base/head/title and runs the same release-significance classification before terminal `quality` can succeed.
 5. Review the generated version/changelog proposal and merge only after required checks and review complete.
 6. Exact `main` CI for the merged release revision admits Release Please again; Release Please creates the tag and GitHub Release. Organisation immutable-release policy is the publication baseline.
-
-There is no repository-local publisher, replay authority, immutable-release acknowledgement variable, manual lifecycle-label reconciler, special two-parent release-merge geometry, or standing historical recovery path.
 
 A failed release is repaired through reviewed source/configuration, fresh qualification, and a new valid Release Please lifecycle. Do not create or move release tags manually or bypass failed `quality`.
 
@@ -38,14 +36,14 @@ conflicting already-loaded copies. Core's source and repository remain unchanged
 These temporary test assemblies are not published Core or Example releases.
 
 The disposable WordPress test exercises GitHub release discovery and installation
-of that Example archive, then activates and adopts the Example and checks both
-plugin load orders. It verifies the executing Provider against the candidate,
+of that Example archive, then activates the Example, confirms it supplies GitHub,
+and checks both plugin load orders. It verifies the executing Provider against the candidate,
 using controlled HTTP responses and no production credentials. Every consumer
 matrix result feeds terminal `quality`, which gates the existing Profile A path.
 The installed test uses the pinned Core source's container-inspection fixture
 only as test instrumentation. The distributed Example still uses public provider
 contracts. Initial installation uses the candidate bundled in the temporary host;
-after adoption, both load orders repeat listing and dependency-copy checks.
+after activation, both load orders repeat listing and dependency-copy checks.
 
 The Example owns this consumer fixture; there is no second plugin wrapper here.
 Focused package fixtures remain for malformed responses, credential boundaries,
