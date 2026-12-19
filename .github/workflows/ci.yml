@@ -42,7 +42,7 @@ jobs:
           RAN_DISPATCH_HEAD_REF: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          expected_head='release-please--branches--main--components--ran/booster-github-provider'
+          expected_head='release-please--branches--main--components--rocketsarenostalgic/booster-github'
           test "$RAN_DISPATCH_HEAD_REF" = "$expected_head"
           pulls="$(gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/pulls?state=open&base=main&per_page=100")"
           candidate="$(jq -cer \
@@ -81,7 +81,7 @@ jobs:
           RAN_RELEASE_BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || steps.dispatch-pr.outputs.base_sha }}
           RAN_RELEASE_HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || steps.dispatch-pr.outputs.head_sha }}
           RAN_RELEASE_PR_TITLE: ${{ github.event_name == 'pull_request' && github.event.pull_request.title || steps.dispatch-pr.outputs.title }}
-          RAN_RELEASE_PLEASE_PR: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release-please--branches--main--components--ran/booster-github-provider' && github.event.pull_request.head.repo.full_name == github.repository) }}
+          RAN_RELEASE_PLEASE_PR: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'github-actions[bot]' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.repo.full_name == github.repository && github.event.pull_request.head.ref == 'release-please--branches--main--components--rocketsarenostalgic/booster-github' && github.event.pull_request.head.repo.full_name == github.repository) }}
         run: node scripts/release-classification.mjs
 
   consumer:
@@ -116,11 +116,11 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Check out Example consumer source
-        # Strategy X Provider API 17 prep branch ahead of next Booster beta publication.
+        # Strategy X Provider API 17 + rocketsarenostalgic/booster-github prep branch ahead of next Booster beta publication.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-booster-github-example
-          ref: e00d4f201de9f615590a41cb99bdf8a260ac22d4
+          ref: 102c9d4fce097789b3e84c71f94acaaaff1608e4
           persist-credentials: false
           path: example
 
@@ -178,18 +178,18 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Check out certified Booster host
-        # Core feat/1930-api17-multi-provider-releases a5ba4baa (API 17 Strategy X certification): Provider API 17, core-owned releases, Support SDK.
+        # Core main 47b8b421f (post-#2160): Provider API 17, core-owned releases, Support SDK, sensitive metadata & webhook contract cleanup.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-booster
-          ref: a5ba4baa8e713b9dccb1eabd1157ab4d657573a5
+          ref: 47b8b421f3dd2058c01fe4396ddfced9365ced5c
           persist-credentials: false
           path: booster
 
       - name: Verify exact source and host revisions
         env:
           RAN_EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          RAN_BOOSTER_HOST_SHA: a5ba4baa8e713b9dccb1eabd1157ab4d657573a5
+          RAN_BOOSTER_HOST_SHA: 47b8b421f3dd2058c01fe4396ddfced9365ced5c
         run: |
           set -euo pipefail
           test -n "$RAN_EXPECTED_SHA"
@@ -276,18 +276,18 @@ jobs:
         run: bash scripts/ci-quality-phase.sh baseline
 
       - name: Check out certified Booster host
-        # Core feat/1930-api17-multi-provider-releases a5ba4baa (API 17 Strategy X certification): Provider API 17, core-owned releases, Support SDK.
+        # Core main 47b8b421f (post-#2160): Provider API 17, core-owned releases, Support SDK, sensitive metadata & webhook contract cleanup.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           repository: RocketsAreNostalgic/ran-booster
-          ref: a5ba4baa8e713b9dccb1eabd1157ab4d657573a5
+          ref: 47b8b421f3dd2058c01fe4396ddfced9365ced5c
           persist-credentials: false
           path: booster
 
       - name: Run certified-host quality aggregate
         env:
           RAN_EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
-          RAN_BOOSTER_HOST_SHA: a5ba4baa8e713b9dccb1eabd1157ab4d657573a5
+          RAN_BOOSTER_HOST_SHA: 47b8b421f3dd2058c01fe4396ddfced9365ced5c
           RAN_BOOSTER_CORE_PATH: ${{ github.workspace }}/booster
           RAN_CI_PHASE_STATE: ${{ runner.temp }}/provider-phase-${{ matrix.php }}
         working-directory: provider

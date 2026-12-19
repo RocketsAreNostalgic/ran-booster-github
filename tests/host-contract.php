@@ -131,8 +131,6 @@ $contracts = array(
 		'get_retained_headers'            => array( array(), 'array' ),
 		'get_signature_header'            => array( array(), 'string' ),
 		'normalize_webhook'               => array( array( array( 'metadata', 'array' ), array( 'secret', 'mixed' ) ), 'array' ),
-		'get_constant_names'              => array( array(), 'array' ),
-		'webhook_from_constants'          => array( array( array( 'constants', 'array' ) ), '?array' ),
 		'authorize_webhook'               => array(
 			array(
 				array( 'verification', SignedWebhookVerification::class ),
@@ -235,8 +233,12 @@ if ( 'repository-webhook-management' !== ( new ReflectionClass( RepositoryWebhoo
 	|| 4 !== ( new ReflectionClass( RepositoryWebhookLifecycle::class ) )->getConstant( 'VERSION' )
 	|| ! ( new ReflectionClass( RepositoryWebhookLifecycle::class ) )->isSubclassOf( ProviderCapability::class )
 	|| array() === ( new ReflectionMethod( RepositoryWebhookLifecycle::class, 'upsert' ) )->getParameters()[4]->getAttributes( \SensitiveParameter::class )
+	|| array() === ( new ReflectionMethod( ProviderCredentialPolicy::class, 'normalize_credential' ) )->getParameters()[0]->getAttributes( \SensitiveParameter::class )
+	|| array() === ( new ReflectionMethod( ProviderCredentialPolicy::class, 'normalize_credential' ) )->getParameters()[1]->getAttributes( \SensitiveParameter::class )
+	|| array() === ( new ReflectionMethod( ProviderCredentialPolicy::class, 'validate_submitted_credential' ) )->getParameters()[0]->getAttributes( \SensitiveParameter::class )
+	|| array() === ( new ReflectionMethod( ProviderCredentialPolicy::class, 'validate_submitted_credential' ) )->getParameters()[1]->getAttributes( \SensitiveParameter::class )
 ) {
-	throw new RuntimeException( 'Unexpected webhook lifecycle V4 host contract.' );
+	throw new RuntimeException( 'Unexpected webhook lifecycle V4 or credential policy host contract.' );
 }
 if ( ! class_exists( ProviderFailure::class )
 	|| ! ( new ReflectionClass( ProviderFailure::class ) )->hasProperty( 'source_code' )

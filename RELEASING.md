@@ -6,7 +6,7 @@ Release Please owns version selection, changelog generation, the managed release
 
 ## Normal development
 
-Ordinary pull requests follow the protected repository merge policy. Changes under `src/` or to production Composer requirements remain release-significant for this package and must use a visible release-driving Conventional Commit type from `release-please-config.json` (`feat`, `fix`, `perf`, or `revert`) or an explicit breaking `!` classification.
+Ordinary pull requests follow the protected repository merge policy. Changes under `src/` or to production Composer requirements remain release-significant for this package and must use a visible release-driving Conventional Commit type from `release-please-config.json` (`feat`, `fix`, `perf`, or `revert`) or an explicit breaking `!` classification. The only exception is a verified canonical Release Please PR whose sole change in `src/GitHubProvider.php` updates `PACKAGE_VERSION` to match `.release-please-manifest.json`.
 
 The terminal `quality` check enforces that package-specific rule. Classification uses merge-base-to-head changes so unrelated later changes on `main` are not attributed to an older pull request.
 

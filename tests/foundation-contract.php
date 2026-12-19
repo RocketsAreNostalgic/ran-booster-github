@@ -18,7 +18,7 @@ $composer = json_decode( $composer_json, true, 512, JSON_THROW_ON_ERROR );
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.
 $required = array(
-	'name'    => 'ran/booster-github-provider',
+	'name'    => 'rocketsarenostalgic/booster-github',
 	'type'    => 'library',
 	'license' => 'GPL-2.0-or-later',
 );

@@ -40,8 +40,8 @@ final class GitHubProviderMetadataTest extends TestCase {
 		$setup     = $metadata->admin?->setup;
 
 		self::assertInstanceOf( ExtensionMetadata::class, $extension );
-		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider', $extension->homepage_url );
-		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues', $extension->support_url );
+		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github', $extension->homepage_url );
+		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues', $extension->support_url );
 		self::assertSame( 'GitHub', $extension->short_label );
 		self::assertSame( '0 0 16 16', $extension->icon_view_box );
 		self::assertIsArray( $extension->icon_paths );

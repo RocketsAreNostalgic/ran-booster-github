@@ -439,7 +439,7 @@ final class GitHubReleaseSupportTest extends TestCase {
 		}
 		self::assertGreaterThan( 0, $reads );
 
-		// 3. list_releases skips space-containing auxiliary .zip names, drops artifact_identity on malformed digest or oversized asset, and emits publication_immutable: null when non-bool.
+		// 3. list_releases skips space-containing auxiliary .zip names, drops artifact_identity on malformed digest or oversized asset, and coerces non-bool immutable to false.
 		$limit = 15_000;
 		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
 			array(
@@ -501,7 +501,8 @@ final class GitHubReleaseSupportTest extends TestCase {
 		self::assertCount( 2, $listed['candidates'] );
 		$first_candidate = $listed['candidates'][0];
 		self::assertTrue( array_key_exists( 'publication_immutable', $first_candidate ) );
-		self::assertNull( $first_candidate['publication_immutable'] );
+		self::assertFalse( $first_candidate['publication_immutable'] );
+		self::assertArrayNotHasKey( 'provenance_verified', $first_candidate );
 		self::assertSame( array( 'example-2.0.0.zip' ), $first_candidate['expected_asset_names'] ?? null );
 		self::assertArrayNotHasKey( 'artifact_identity', $first_candidate );
 		self::assertArrayNotHasKey( 'artifact_identity', $listed['candidates'][1] );

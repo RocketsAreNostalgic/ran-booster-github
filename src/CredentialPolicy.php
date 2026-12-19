@@ -33,7 +33,7 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 		$this->policy = new StandardCredentialPolicy(
 			ProviderCode::parse( 'gh' ),
 			self::credential_kinds(),
-			host_validator: static function ( string $kind, array $configuration ): array {
+			host_validator: static function ( string $kind, #[\SensitiveParameter] array $configuration ): array {
 				if ( 'classic' === $kind ) {
 					return array();
 				}
@@ -48,7 +48,7 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 
 				return array( 'owner' => $owner );
 			},
-			submission_validator: static function ( array $metadata, #[\SensitiveParameter] string $secret ): void {
+			submission_validator: static function ( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] string $secret ): void {
 				$kind = $metadata['kind'] ?? '';
 				if ( 'classic' === $kind && ! str_starts_with( $secret, 'ghp_' ) ) {
 					throw new InvalidCredentialInput(
@@ -117,12 +117,12 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 		return $this->policy->get_provider();
 	}
 
-	public function normalize_credential( array $metadata, #[\SensitiveParameter] mixed $secret ): array {
+	public function normalize_credential( #[\SensitiveParameter] array $metadata, #[\SensitiveParameter] mixed $secret ): array {
 		return $this->policy->normalize_credential( $metadata, $secret );
 	}
 
 	public function validate_submitted_credential(
-		array $metadata,
+		#[\SensitiveParameter] array $metadata,
 		#[\SensitiveParameter] string $secret
 	): void {
 		$this->policy->validate_submitted_credential( $metadata, $secret );

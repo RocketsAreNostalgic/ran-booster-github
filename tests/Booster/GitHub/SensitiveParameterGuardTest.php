@@ -9,7 +9,6 @@ use RAN\BoosterGitHubProvider\V1\CredentialPolicy;
 use RAN\BoosterGitHubProvider\V1\GitHubProvider;
 use RAN\BoosterGitHubProvider\V1\RepositoryBrowser;
 use RAN\BoosterGitHubProvider\V1\RepositoryWebhookClient;
-use RAN\BoosterGitHubProvider\V1\WebhookPolicy;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\EmptyAuthenticatedWebhookDeliveryEvidenceReader;
 use RAN\BoosterGitHubProvider\V1\Tests\Booster\GitHub\Support\RepositoryResolverSecretsStub;
 use RAN\RepositoryProvider\RepositoryReference;
@@ -73,8 +72,13 @@ final class SensitiveParameterGuardTest extends TestCase {
 		$credential_constants = new ReflectionMethod( CredentialPolicy::class, 'credential_from_constants' );
 		self::assertCount( 1, $credential_constants->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
 
-		$webhook_constants = new ReflectionMethod( WebhookPolicy::class, 'webhook_from_constants' );
-		self::assertCount( 1, $webhook_constants->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
+		$normalize_credential = new ReflectionMethod( CredentialPolicy::class, 'normalize_credential' );
+		self::assertCount( 1, $normalize_credential->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
+		self::assertCount( 1, $normalize_credential->getParameters()[1]->getAttributes( \SensitiveParameter::class ) );
+
+		$validate_submitted = new ReflectionMethod( CredentialPolicy::class, 'validate_submitted_credential' );
+		self::assertCount( 1, $validate_submitted->getParameters()[0]->getAttributes( \SensitiveParameter::class ) );
+		self::assertCount( 1, $validate_submitted->getParameters()[1]->getAttributes( \SensitiveParameter::class ) );
 
 		// Throwing from assert_operation inside guarded_get must redact the Authorization header in the backtrace.
 		$canary          = 'ghp_sensitive_trace_canary_9876543210';

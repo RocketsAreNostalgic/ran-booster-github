@@ -10,7 +10,7 @@
   "always-update": true,
   "packages": {
     ".": {
-      "package-name": "ran/booster-github-provider",
+      "package-name": "rocketsarenostalgic/booster-github",
       "changelog-path": "CHANGELOG.md",
       "initial-version": "0.1.0-beta.1",
       "extra-files": [
