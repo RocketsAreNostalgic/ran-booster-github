@@ -159,7 +159,7 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 				);
 			}
 
-			return $this->normalize_credential(
+			$normalized = $this->normalize_credential(
 				array(
 					'label'         => 'Deployment configuration',
 					'kind'          => 'classic',
@@ -167,6 +167,16 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 				),
 				$token
 			);
+			$this->validate_submitted_credential(
+				array(
+					'label'         => $normalized['label'],
+					'kind'          => $normalized['kind'],
+					'configuration' => $normalized['configuration'],
+				),
+				$normalized['secret']
+			);
+
+			return $normalized;
 		}
 
 		if ( ! is_array( $value ) || array() === $value || array_is_list( $value ) ) {
@@ -199,6 +209,13 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 				'RAN_BOOSTER_GH_TOKEN requires a single-line personal access token string.'
 			);
 		}
+		$token = trim( $raw_token, ' ' );
+		if ( '' === $token ) {
+			throw new InvalidCredentialInput(
+				InvalidCredentialInput::INVALID_SECRET_SHAPE,
+				'RAN_BOOSTER_GH_TOKEN requires a non-empty personal access token string.'
+			);
+		}
 
 		$configuration = array();
 		if ( 'fine-grained' === $kind ) {
@@ -221,7 +238,7 @@ final readonly class CredentialPolicy implements ProviderCredentialPolicy {
 				'kind'          => $kind,
 				'configuration' => $configuration,
 			),
-			$raw_token
+			$token
 		);
 		$this->validate_submitted_credential(
 			array(

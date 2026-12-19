@@ -22,7 +22,7 @@ spl_autoload_register(
 			'RAN\\RepositoryProvider\\'        => $ran_booster_root . '/RAN/RepositoryProvider/',
 			'RAN\\AddOn\\WebhookAssistance\\'  => $ran_booster_root . '/RAN/AddOn/WebhookAssistance/',
 			'RAN\\Admin\\Interaction\\'        => $ran_booster_root . '/RAN/Admin/Interaction/',
-			'RAN\\UpdaterSupport\\V1\\'        => $ran_provider_root . '/vendor/ran/updater-support/src/',
+			'RAN\\UpdaterSupport\\V1\\'        => $ran_provider_root . '/vendor/rocketsarenostalgic/updater-support/src/',
 		);
 
 		foreach ( $prefixes as $prefix => $directory ) {
@@ -34,7 +34,8 @@ spl_autoload_register(
 			$file     = $directory . str_replace( '\\', '/', $relative ) . '.php';
 			if ( 'RAN\\UpdaterSupport\\V1\\FailureText' === $class_name && ! is_file( $file ) ) {
 				// Released Core diagnostic values require its exact locked shared screener.
-				$file = $ran_booster_root . '/vendor/ran/updater-support/src/FailureText.php';
+				$core_renamed = $ran_booster_root . '/vendor/rocketsarenostalgic/updater-support/src/FailureText.php';
+				$file         = is_file( $core_renamed ) ? $core_renamed : $ran_booster_root . '/vendor/ran/updater-support/src/FailureText.php';
 			}
 			if ( is_file( $file ) ) {
 				require $file;

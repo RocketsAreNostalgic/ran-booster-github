@@ -594,6 +594,30 @@ final class ProviderOperationGuardTest extends TestCase {
 			self::assertSame( 'GitHub provider operation is unavailable.', $failure->getMessage() );
 		}
 		self::assertCount( 2, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
+
+		// Withdrawn operation during credential read must propagate the operation-guard failure, not credential_store_unavailable.
+		$withdrawn      = false;
+		$throwing_store = $this->createMock( ProviderCredentialStore::class );
+		$throwing_store->method( 'credential_material' )->willReturnCallback(
+			static function () use ( &$withdrawn ): never {
+				$withdrawn = true;
+				throw new RuntimeException( 'Credential store read interrupted.' );
+			}
+		);
+		$withdrawn_guard = $this->provider(
+			static function () use ( &$withdrawn ): bool {
+				return ! $withdrawn;
+			},
+			$throwing_store
+		);
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue( array() );
+		$credentialed_reference = new RepositoryReference( 'owner/example', '42', true, 'cred-1' );
+		try {
+			$withdrawn_guard->list_branches( new RepositoryBranchListRequest( $credentialed_reference ) );
+			self::fail( 'Withdrawn operation during credential read must not be masked as credential_store_unavailable.' );
+		} catch ( RuntimeException $failure ) {
+			self::assertSame( 'GitHub provider operation is unavailable.', $failure->getMessage() );
+		}
 	}
 
 	/** @return array<string,mixed> */

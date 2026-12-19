@@ -54,6 +54,9 @@ final class ClientConsolidationTest extends TestCase {
 				'rate_limited_secondary',
 				true,
 			),
+			'402 plan feature unavailable'  => array( 402, array(), 'plan_feature_unavailable', false ),
+			'408 request timeout'           => array( 408, array(), 'http_timeout', false ),
+			'413 payload too large'         => array( 413, array(), 'response_too_large', false ),
 			'418 other 4xx'                 => array( 418, array(), 'http_4xx_other', false ),
 			'500 server error'              => array( 500, array(), 'http_5xx', false ),
 			'503 service unavailable'       => array( 503, array(), 'http_5xx', false ),
@@ -72,6 +75,9 @@ final class ClientConsolidationTest extends TestCase {
 		self::assertSame( $expected_classification, GitHubHttpClient::classify_status( $status, $response ) );
 		self::assertSame( $expected_rate_limited, GitHubHttpClient::is_rate_limited_response( $response, $status ) );
 		self::assertSame( $expected_rate_limited, RepositoryBrowser::is_rate_limited_response( $response, $status ) );
+		if ( in_array( $status, array( 402, 408, 413 ), true ) ) {
+			self::assertSame( $expected_classification, GitHubHttpClient::http_failure_reason( $status ) );
+		}
 	}
 
 	public function test_http_client_executes_single_hop_guarded_requests_without_following_redirects(): void {

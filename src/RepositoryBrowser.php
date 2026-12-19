@@ -867,6 +867,7 @@ final class RepositoryBrowser {
 		try {
 			$credential = $this->credentials->credential_material( $credential_id );
 		} catch ( \Throwable ) {
+			$this->assert_operation?->__invoke();
 			$this->fail_request( 'credential_store_unavailable' );
 		}
 		$this->assert_operation?->__invoke();

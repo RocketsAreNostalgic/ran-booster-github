@@ -354,13 +354,16 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 		);
 
 		for ( $page = 1; $page <= self::RELEASE_LIST_MAX_PAGES; ++$page ) {
-			$headers = $base_headers;
+			$headers          = $base_headers;
+			$conditional_sent = false;
 			if ( 1 === $page ) {
 				if ( is_string( $conditional['etag'] ?? null ) && '' !== $conditional['etag'] ) {
 					$headers['If-None-Match'] = $conditional['etag'];
+					$conditional_sent         = true;
 				}
 				if ( is_string( $conditional['last_modified'] ?? null ) && '' !== $conditional['last_modified'] ) {
 					$headers['If-Modified-Since'] = $conditional['last_modified'];
+					$conditional_sent             = true;
 				}
 			}
 
@@ -379,7 +382,11 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			}
 			$rate_limit = self::extract_rate_limit( $result['response'], $result['status'] );
 
-			if ( 1 === $page && $result['not_modified'] ) {
+			if ( $result['not_modified'] ) {
+				if ( 1 !== $page || ! $conditional_sent ) {
+					throw new ProviderRequestFailed( new ProviderFailure( 'response_invalid' ) );
+				}
+
 				return array(
 					'candidates'       => array(),
 					'not_modified'     => true,
