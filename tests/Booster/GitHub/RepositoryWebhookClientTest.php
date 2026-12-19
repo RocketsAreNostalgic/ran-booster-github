@@ -157,6 +157,9 @@ final class RepositoryWebhookClientTest extends TestCase {
 		yield 'too many requests' => array( 429, array(), 'rate_limited' );
 		yield 'not found' => array( 404, array(), 'repository_not_found_or_no_access' );
 		yield 'bad request' => array( 400, array(), 'http_4xx_other' );
+		yield 'payment required' => array( 402, array(), 'plan_feature_unavailable' );
+		yield 'request timeout' => array( 408, array(), 'http_timeout' );
+		yield 'payload too large' => array( 413, array(), 'response_too_large' );
 		yield 'unprocessable' => array( 422, array(), 'http_4xx_other' );
 	}
 
@@ -714,6 +717,9 @@ final class RepositoryWebhookClientTest extends TestCase {
 		yield 'too many requests' => array( 429, array(), 'ambiguous', 'rate_limited', 'GitHub rate limited the request. Wait, then validate; the outcome was not confirmed.' );
 		yield 'not found or no access' => array( 404, array(), 'failed', 'repository_not_found_or_no_access', 'GitHub could not find the repository, or the credential cannot manage its webhooks.' );
 		yield 'bad request' => array( 400, array(), 'failed', 'http_4xx_other', 'GitHub rejected the fixed webhook inputs.' );
+		yield 'payment required' => array( 402, array(), 'failed', 'plan_feature_unavailable', 'This GitHub plan does not include the requested webhook feature.' );
+		yield 'request timeout' => array( 408, array(), 'ambiguous', 'http_timeout', 'GitHub took too long to respond; the outcome is unknown.' );
+		yield 'payload too large' => array( 413, array(), 'failed', 'response_too_large', 'GitHub rejected the webhook request as too large.' );
 		yield 'validation failed' => array( 422, array(), 'failed', 'http_4xx_other', 'GitHub rejected the fixed webhook inputs.' );
 		yield 'redirect blocked' => array( 302, array( 'location' => 'https://other.example/hooks' ), 'failed', 'redirect_blocked', 'GitHub redirected the request somewhere that is not allowed. Nothing was changed on GitHub.' );
 		yield 'transport failure' => array( null, array(), 'ambiguous', 'transport_other', 'GitHub could not be reached; the outcome is unknown.' );
@@ -753,6 +759,7 @@ final class RepositoryWebhookClientTest extends TestCase {
 					'rate_limited_secondary' => '60' === ( $headers['retry-after'] ?? null )
 						? 'GitHub rate limited the request. Nothing was changed on GitHub. Try again in about 1 minute.'
 						: 'GitHub rate limited the request. Nothing was changed on GitHub.',
+					'http_timeout'           => 'GitHub took too long to respond. Nothing was changed on GitHub.',
 					'transport_other'        => 'GitHub could not be reached. Nothing was changed on GitHub.',
 					default                  => $remediation,
 				};

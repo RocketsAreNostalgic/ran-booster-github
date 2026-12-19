@@ -99,6 +99,58 @@ final class GitHubReleaseSupportTest extends TestCase {
 		self::assertSame( array(), $not_modified['candidates'] );
 		$requests = \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests();
 		self::assertSame( '"rel-etag-1"', $requests[0]['arguments']['headers']['If-None-Match'] ?? null );
+
+		// Unsolicited 304 on page 1 without conditional headers fails closed as response_invalid.
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 304 ),
+					'headers'  => array(),
+					'body'     => '',
+				),
+			)
+		);
+		try {
+			$provider->list_releases( $reference, array() );
+			self::fail( 'Expected unsolicited page 1 HTTP 304 to fail closed.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'response_invalid', $failure->failure->reason );
+		}
+
+		// Unexpected HTTP 304 on page 2 after a full page 1 fails closed as response_invalid.
+		$full_page = array();
+		for ( $i = 1; $i <= 20; ++$i ) {
+			$full_page[] = array(
+				'id'         => 9000 + $i,
+				'tag_name'   => 'v1.0.' . $i,
+				'draft'      => false,
+				'prerelease' => false,
+				'immutable'  => false,
+				'html_url'   => 'https://github.com/owner/example/releases/tag/v1.0.' . $i,
+				'assets'     => array(),
+			);
+		}
+		\RAN\BoosterGitHubProvider\V1\repository_resolver_http_queue(
+			array(
+				array(
+					'response' => array( 'code' => 200 ),
+					'headers'  => array( 'etag' => '"rel-etag-p1"' ),
+					// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- WordPress is not loaded in unit tests.
+					'body'     => json_encode( $full_page, JSON_THROW_ON_ERROR ),
+				),
+				array(
+					'response' => array( 'code' => 304 ),
+					'headers'  => array(),
+					'body'     => '',
+				),
+			)
+		);
+		try {
+			$provider->list_releases( $reference, array( 'etag' => '"rel-etag-old"' ) );
+			self::fail( 'Expected page 2 HTTP 304 to fail closed.' );
+		} catch ( ProviderRequestFailed $failure ) {
+			self::assertSame( 'response_invalid', $failure->failure->reason );
+		}
 	}
 
 	public function test_resolve_release_returns_hop1_accept_header_and_private_authorizer(): void {

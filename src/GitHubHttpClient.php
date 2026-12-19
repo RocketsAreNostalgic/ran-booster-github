@@ -197,7 +197,7 @@ final class GitHubHttpClient {
 	/**
 	 * Canonical classification for GitHub HTTP status codes and primary/secondary rate-limit signals.
 	 *
-	 * @return 'ok'|'bad_request'|'credential_rejected'|'rate_limited'|'rate_limited_secondary'|'permission_denied'|'not_found'|'gone'|'unprocessable'|'redirect_blocked'|'http_4xx_other'|'http_5xx'|'response_invalid'
+	 * @return 'ok'|'bad_request'|'credential_rejected'|'plan_feature_unavailable'|'rate_limited'|'rate_limited_secondary'|'permission_denied'|'not_found'|'http_timeout'|'gone'|'response_too_large'|'ref_not_found'|'unprocessable'|'redirect_blocked'|'http_4xx_other'|'http_5xx'|'response_invalid'
 	 */
 	public static function classify_status( int $status, mixed $response = null ): string {
 		if ( $status >= 200 && $status < 300 ) {
@@ -222,19 +222,25 @@ final class GitHubHttpClient {
 		}
 
 		return match ( $failure->reason ) {
-			'credential_rejected'    => 'credential_rejected',
-			'rate_limited'           => 'rate_limited',
-			'rate_limited_secondary' => 'rate_limited_secondary',
-			'permission_denied'      => 'permission_denied',
-			'redirect_blocked'       => 'redirect_blocked',
-			'http_5xx'               => 'http_5xx',
-			'response_invalid'       => 'response_invalid',
-			default                  => $status >= 400 && $status < 500 ? 'http_4xx_other' : 'response_invalid',
+			'credential_rejected'      => 'credential_rejected',
+			'plan_feature_unavailable' => 'plan_feature_unavailable',
+			'rate_limited'             => 'rate_limited',
+			'rate_limited_secondary'   => 'rate_limited_secondary',
+			'permission_denied'        => 'permission_denied',
+			'http_timeout'             => 'http_timeout',
+			'response_too_large'       => 'response_too_large',
+			'redirect_blocked'         => 'redirect_blocked',
+			'http_5xx'                 => 'http_5xx',
+			'response_invalid'         => 'response_invalid',
+			default                    => $status >= 400 && $status < 500 ? 'http_4xx_other' : 'response_invalid',
 		};
 	}
 
 	public static function http_failure_reason( int $status ): string {
 		return match ( true ) {
+			402 === $status => 'plan_feature_unavailable',
+			408 === $status => 'http_timeout',
+			413 === $status => 'response_too_large',
 			self::is_redirect_status( $status ) => 'redirect_blocked',
 			$status >= 400 && $status < 500 => 'http_4xx_other',
 			$status >= 500 && $status <= 599 => 'http_5xx',

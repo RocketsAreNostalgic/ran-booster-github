@@ -199,6 +199,8 @@ final class CredentialPolicyTest extends TestCase {
 
 		yield 'empty string' => array( '   ', InvalidCredentialInput::INVALID_SECRET_SHAPE );
 		yield 'string with newline' => array( $classic_token . "\n", InvalidCredentialInput::INVALID_SECRET_SHAPE );
+		yield 'plain string with short token' => array( 'ghp_short', InvalidCredentialInput::INVALID_SECRET_SHAPE );
+		yield 'plain string with unsupported prefix' => array( 'not_a_github_token_12345678901234567890', InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH );
 		yield 'fine-grained string shorthand' => array( $fine_token, InvalidCredentialInput::CREDENTIAL_KIND_MISMATCH );
 		yield 'integer value' => array( 123, InvalidCredentialInput::INVALID_CONFIGURATION );
 		yield 'empty array' => array( array(), InvalidCredentialInput::INVALID_CONFIGURATION );
@@ -261,6 +263,20 @@ final class CredentialPolicyTest extends TestCase {
 			array(
 				'kind'  => 'classic',
 				'token' => 'ghp_short',
+			),
+			InvalidCredentialInput::INVALID_SECRET_SHAPE,
+		);
+		yield 'classic array with empty token' => array(
+			array(
+				'kind'  => 'classic',
+				'token' => '',
+			),
+			InvalidCredentialInput::INVALID_SECRET_SHAPE,
+		);
+		yield 'classic array with whitespace-only token' => array(
+			array(
+				'kind'  => 'classic',
+				'token' => '   ',
 			),
 			InvalidCredentialInput::INVALID_SECRET_SHAPE,
 		);
@@ -331,6 +347,10 @@ final class CredentialPolicyTest extends TestCase {
 					'token' => $fine_canary,
 				),
 				$fine_canary,
+			),
+			'plain string with invalid shape'        => array(
+				'ghp_canary12345',
+				'ghp_canary12345',
 			),
 		);
 		$previous_ignore = ini_get( 'zend.exception_ignore_args' );
