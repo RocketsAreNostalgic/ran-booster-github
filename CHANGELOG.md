@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.0.0-beta.40](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.39...v1.0.0-beta.40) (2026-12-19)
+
+
+### ⚠ BREAKING CHANGES
+
+* **provider:** standardize gh token, pat order, and create ([#196](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/196))
+
+### Features
+
+* **provider:** standardize gh token, pat order, and create ([#196](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/196)) ([25d7b0d](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/25d7b0df45bebdd6af2ae2043b6bb49c105e35d4))
+
+
+### Bug Fixes
+
+* **metadata:** report package version without Composer ([#198](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/198)) ([7527b2a](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/7527b2a017c8f8a175d8d7cb51281d098be97052))
+
 ## [1.0.0-beta.39](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/compare/v1.0.0-beta.38...v1.0.0-beta.39) (2026-12-18)
 
 
