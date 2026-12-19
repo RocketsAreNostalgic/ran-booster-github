@@ -48,8 +48,8 @@ The Example-owned consumer proof additionally tests the exact package candidate
 in disposable WordPress; see `RELEASING.md#example-consumer-proof` when changing
 its assembly, CI pin or installed assertions. Core source changes are outside
 that consumer-test setup.
-See [`docs/ci-provisioning-pilot.md`](docs/ci-provisioning-pilot.md) for measurements,
-shared-runner limitations and rollback. No shared-recipe pin is required.
+Both quality phases share one runner user and environment, so that script catches accidental
+drift and can't contain hostile code. No shared-recipe pin is required.
 
 For package conventions, prefer the closest maintained Booster support libraries as references: `ran/updater-support`, `ran/wp-branch-updater`, and `ran/wp-release-updater`. Use Booster and `ran-starter-plugin` for stronger transferable guarantees and repository ergonomics, but do not copy plugin-only runtime, archive or frontend machinery into this library without an applicable source/product requirement.
 
