@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.41](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.40...v1.0.0-beta.41) (2026-12-19)
+
+
+### Bug Fixes
+
+* **provider:** harden tokens, HTTP reasons, and 304 guard ([#207](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/207)) ([1b9cec0](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/1b9cec08e71366e6e8ed17b39d43e795ad817dd8))
+
 ## [1.0.0-beta.40](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.39...v1.0.0-beta.40) (2026-12-19)
 
 
