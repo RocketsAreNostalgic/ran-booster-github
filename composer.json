@@ -15,7 +15,7 @@
   ],
   "require": {
     "php": "^8.3",
-    "rocketsarenostalgic/updater-support": "^1.0.0-beta.17"
+    "ran/updater-support": "^1.0.0-beta.12"
   },
   "require-dev": {
     "php-stubs/wordpress-stubs": "7.0.*",

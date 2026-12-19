@@ -58,7 +58,7 @@ Booster keeps the `gh` code for GitHub. It fires `ran_booster_register_providers
 
 ## Custom Composer roots and translations
 
-Because `rocketsarenostalgic/booster-github` and `rocketsarenostalgic/updater-support` are not on Packagist, any custom Composer root must declare their Git VCS `repositories` and prerelease stability itself — Composer does not inherit `repositories` from dependencies. Pin immutable release tags, keep your lockfile, and qualify the full assembled host before deploying. Never replace files inside an installed Booster bundle.
+Because `rocketsarenostalgic/booster-github` and `ran/updater-support` are not on Packagist, any custom Composer root must declare their Git VCS `repositories` and prerelease stability itself — Composer does not inherit `repositories` from dependencies. Pin immutable release tags, keep your lockfile, and qualify the full assembled host before deploying. Never replace files inside an installed Booster bundle.
 
 The library ships English documentation strings (`src/GitHubDocumentation.php`) and a POT catalog (`languages/ran-booster-github-provider.pot`). `GitHubTranslations` can load a runtime `languages/ran-booster-github-provider-<locale>.mo` file if present, though no compiled `.mo` files ship in this package today. The French and Spanish `.po` files under `tests/fixtures/documentation-i18n/` are test fixtures only.
 

@@ -278,6 +278,9 @@ final class RepositoryWebhookClient {
 			'permission_denied' => $this->result( 'failed', 'permission_denied', null, $this->unknown_configuration(), 'unknown', 'The selected credential cannot manage webhooks on this repository.' . $access_suffix ),
 			'not_found' => $this->result( 'failed', 'repository_not_found_or_no_access', null, $this->unknown_configuration(), 'unknown', 'GitHub could not find the repository, or the credential cannot manage its webhooks.' . $access_suffix ),
 			'redirect_blocked' => $this->result( 'failed', 'redirect_blocked', null, $this->unknown_configuration(), 'unknown', 'GitHub redirected the request somewhere that is not allowed. Nothing was changed on GitHub.' ),
+			'plan_feature_unavailable' => $this->result( 'failed', 'plan_feature_unavailable', null, $this->unknown_configuration(), 'unknown', 'This GitHub plan does not include the requested webhook feature.' ),
+			'http_timeout' => $this->transport_failure_result( 'http_timeout', null, true ),
+			'response_too_large' => $this->result( 'failed', 'response_too_large', null, $this->unknown_configuration(), 'unknown', 'GitHub rejected the webhook request as too large. Nothing was changed on GitHub.' ),
 			'bad_request', 'unprocessable', 'gone', 'http_4xx_other' => $this->result( 'failed', 'http_4xx_other', null, $this->unknown_configuration(), 'unknown', 'GitHub rejected the fixed webhook inputs.' ),
 			default => $this->result( 'failed', 'assessment_unavailable', null, $this->unknown_configuration(), 'unknown', 'GitHub could not be reached. Nothing was changed on GitHub.' ),
 		};
@@ -493,6 +496,9 @@ final class RepositoryWebhookClient {
 			'credential_rejected' => $this->result( 'failed', 'credential_rejected', $hook_id, $this->unknown_configuration(), 'unknown', 'GitHub rejected the selected credential. Choose a valid credential and try again.' . $access_suffix ),
 			'not_found' => $this->result( 'failed', 'repository_not_found_or_no_access', $hook_id, $this->unknown_configuration(), 'unknown', 'GitHub could not find the repository, or the credential cannot manage its webhooks.' . $access_suffix ),
 			'redirect_blocked' => $this->result( 'failed', 'redirect_blocked', $hook_id, $this->unknown_configuration(), 'unknown', 'GitHub redirected the request somewhere that is not allowed. Nothing was changed on GitHub.' ),
+			'plan_feature_unavailable' => $this->result( 'failed', 'plan_feature_unavailable', $hook_id, $this->unknown_configuration(), 'unknown', 'This GitHub plan does not include the requested webhook feature.' ),
+			'http_timeout' => $this->transport_failure_result( 'http_timeout', $hook_id, $nothing_changed ),
+			'response_too_large' => $this->result( 'failed', 'response_too_large', $hook_id, $this->unknown_configuration(), 'unknown', 'GitHub rejected the webhook request as too large.' ),
 			'bad_request', 'unprocessable', 'gone', 'http_4xx_other' => $this->result( 'failed', 'http_4xx_other', $hook_id, $this->unknown_configuration(), 'unknown', 'GitHub rejected the fixed webhook inputs.' ),
 			default => $nothing_changed ? $this->refused_before_change( $fallback_code ) : $this->uncertain( $fallback_code, $hook_id ),
 		};

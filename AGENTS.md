@@ -33,7 +33,7 @@ The supported baseline follows the current Booster host: PHP 8.3+ and WordPress 
 
 Production package code must not depend on the whole `ran/booster` Composer package or import Booster private Admin/Internal/Logging/Secrets/Storage/WordPress implementation namespaces. Booster owns the provider contracts and host orchestration; this package implements the GitHub-specific side of those contracts. Test-only CI may check out an exact certified Booster revision to prove the host contract.
 
-The package may depend on explicit shared libraries where the dependency is genuinely host-neutral. `rocketsarenostalgic/updater-support` currently supplies the reviewed repository-relative path primitive. Core remains responsible for host policy and final release-artifact custody.
+The package may depend on explicit shared libraries where the dependency is genuinely host-neutral. `ran/updater-support` currently supplies the reviewed repository-relative path primitive. Core remains responsible for host policy and final release-artifact custody.
 
 ## RAN quality profile
 

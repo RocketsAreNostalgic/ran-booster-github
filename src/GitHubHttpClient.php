@@ -229,7 +229,6 @@ final class GitHubHttpClient {
 			'permission_denied'        => 'permission_denied',
 			'http_timeout'             => 'http_timeout',
 			'response_too_large'       => 'response_too_large',
-			'ref_not_found'            => 'ref_not_found',
 			'redirect_blocked'         => 'redirect_blocked',
 			'http_5xx'                 => 'http_5xx',
 			'response_invalid'         => 'response_invalid',
