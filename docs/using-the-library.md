@@ -50,7 +50,7 @@ Construction registers no other hooks, activates nothing, and makes no network r
 
 Before loading any class from this library in an external plugin, check that Booster is running in single-site mode (`! defined( 'RAN_BOOSTER_RUNTIME_MODE' ) || 'single_site_supported' === RAN_BOOSTER_RUNTIME_MODE`) and provides exact Provider API `17` (`defined( 'RAN_BOOSTER_PROVIDER_API_VERSION' ) && 17 === RAN_BOOSTER_PROVIDER_API_VERSION`). Checking for an exact API version keeps a site from breaking if a future Booster release changes an interface.
 
-Booster keeps the `gh` code for GitHub. It fires `ran_booster_register_providers` first, then builds its own copy of this library, unless one plugin has called `ProviderRegistry::supersede_github()` to supply GitHub instead.
+Booster keeps the `gh` code for GitHub. It fires `ran_booster_register_providers` first, then builds its own copy of this library. If a plugin has called `ProviderRegistry::supersede_github()`, Booster uses that instead, and doesn't fall back to its own copy if the plugin's fails.
 
 **If you build your replacement on this library, give your copy a namespace prefix.** Booster refuses a replacement whose class is still in `RAN\BoosterGitHubProvider`, and GitHub is then unavailable until you fix or deactivate your plugin. Your factory calls `create()` on the prefixed class, with the same four values.
 
@@ -61,6 +61,8 @@ Booster keeps the `gh` code for GitHub. It fires `ran_booster_register_providers
 Because `rocketsarenostalgic/booster-github` and `ran/updater-support` are not on Packagist, any custom Composer root must declare their Git VCS `repositories` and prerelease stability itself — Composer does not inherit `repositories` from dependencies. Pin immutable release tags, keep your lockfile, and qualify the full assembled host before deploying. Never replace files inside an installed Booster bundle.
 
 The library ships English documentation strings (`src/GitHubDocumentation.php`) and a POT catalog (`languages/ran-booster-github-provider.pot`). `GitHubTranslations` can load a runtime `languages/ran-booster-github-provider-<locale>.mo` file if present, though no compiled `.mo` files ship in this package today. The French and Spanish `.po` files under `tests/fixtures/documentation-i18n/` are test fixtures only.
+
+When you change `src/GitHubDocumentation.php` or a translation, run `bash scripts/check-documentation-catalog.sh`. It needs WP-CLI and GNU gettext.
 
 For local development setup and quality checks, see [Contributing](../CONTRIBUTING.md).
 

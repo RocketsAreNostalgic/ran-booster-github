@@ -24,7 +24,7 @@ Browse, lookup, branch, revision, path, and release requests throw `ProviderRequ
 | Response over our size limit | `response_too_large` | Core maps `response_too_large` to `provider_unavailable`. |
 | Malformed JSON or unexpected payload shape | `response_invalid` | No HTTP status attached. |
 | `WP_Error` code `http_request_not_executed` | `blocked_by_site` | Emits `source_code: 'wp_http.http_request_not_executed'`. |
-| `WP_Error` timeout, DNS, or TLS code/message | `http_timeout`, `dns_failed`, or `tls_failed` | Classified via Core's `BoundedHttpClient::classify_wp_error()` from the error code, or from known cURL patterns in the message. Also emits `source_code: 'wp_http.<code>'`. Raw error text is never forwarded. |
+| `WP_Error` timeout, DNS, or TLS code/message | `http_timeout`, `dns_failed`, or `tls_failed` | Classified via Core's `BoundedHttpClient::classify_wp_error()` from the error code, or from known cURL, timeout, DNS, and TLS wording in the message. Also emits `source_code: 'wp_http.<code>'`. Raw error text is never forwarded. |
 | Any other `WP_Error` | `transport_other` | Emits `source_code: 'wp_http.<code>'`; raw message text is never forwarded. |
 
 ## Source codes (`ProviderFailure::$source_code`)
@@ -56,7 +56,7 @@ Subdirectory checks (`repository_path_exists()`) run the same Contents probe on 
 
 - Missing credentials (`credential_missing`), bad stored shape (`credential_format_invalid`), and failed credential-store reads (`credential_store_unavailable`) stay distinct from GitHub rejecting authentication (401) or denying permission (403).
 - On HTTP 401, if `GitHub-Authentication-Token-Expiration` is a valid date that has passed, the failure carries `credential_expired` and that date in UTC. Missing or malformed expiration headers remain unknown and do not claim expiration.
-- `CredentialPolicy` requires `ghp_` for classic tokens and `github_pat_` plus a valid GitHub owner (not an email address) for fine-grained tokens, with 40 to 255 ASCII letters, numbers, or underscores. In `wp-config.php`, `RAN_BOOSTER_GH_TOKEN` takes a classic token as a string, or as an array with `kind` and `token`. A fine-grained token has to be an array with `kind`, `owner`, and `token`. A bad value throws `InvalidCredentialInput`. The string form isn't checked for the `ghp_` prefix or the length.
+- `CredentialPolicy` requires `ghp_` for classic tokens and `github_pat_` plus a valid GitHub owner (not an email address) for fine-grained tokens, with 40 to 255 ASCII letters, numbers, or underscores. In `wp-config.php`, `RAN_BOOSTER_GH_TOKEN` takes a classic token as a string, or as an array with `kind` and `token`. A fine-grained token has to be an array with `kind`, `owner`, and `token`. A bad value throws, usually `InvalidCredentialInput`. The string form isn't checked for the `ghp_` prefix, the length, or which characters it uses.
 
 ## Partial lists and diagnostics
 
@@ -66,10 +66,10 @@ Repository browsing (`browse_repositories()`) and branch listing (`list_branches
 | --- | --- |
 | `RATE_LIMIT` | GitHub is limiting requests |
 | `AUTHORIZATION` | GitHub refused the token, or it lacks permission |
-| `LIMIT` | We reached our own limit on calls, results, or size |
+| `LIMIT` | We reached our own limit on calls, time, results, or size |
 | `PROVIDER` | Any other GitHub or network error, or an invalid entry was skipped |
 
-If there's nothing to return yet, the error is thrown instead. Browsing public repositories with a saved token also throws on a rate limit or a refused token. Intentional public/private filtering is not reported as a skipped entry.
+If the first page fails, the error is thrown instead. Browsing public repositories with a saved token also throws whenever the reason would be `RATE_LIMIT` or `AUTHORIZATION`. Intentional public/private filtering is not reported as a skipped entry.
 
 `Diagnostics` reports separate codes for authentication rejection (`gh.repository.credential_rejected`, 401), permission denial (`gh.repository.denied`, 403), missing repository (`gh.repository.not_found`, 404), and rate limits (`gh.repository.rate_limited`, 429 or a rate-limited 403). Unexpected exceptions are passed to Core for logging without rendering their messages.
 
@@ -83,12 +83,14 @@ If there's nothing to return yet, the error is thrown instead. Browsing public r
 
 | Check | Reason | Thrown as |
 | --- | --- | --- |
+| The release ID is a whole number, checked before asking GitHub | `release_invalid` | `RepositoryReleaseRejected` |
 | The repository's permanent ID matches | `repository_identity_changed` | `ProviderRequestFailed` |
 | The release has the ID asked for, isn't a draft, and has all its required fields | `release_invalid` | `RepositoryReleaseRejected` |
 | The tag is the expected one | `release_changed` | `RepositoryReleaseRejected` |
-| There's exactly one uploaded `.zip` | `package_asset_missing` or `package_asset_ambiguous` | `RepositoryReleaseRejected` |
+| There's exactly one `.zip` with a safe name, even if it's still uploading | `package_asset_missing` or `package_asset_ambiguous` | `RepositoryReleaseRejected` |
 | The ZIP has a valid ID and size | `release_invalid` | `RepositoryReleaseRejected` |
 | The ZIP is within the size limit | `package_archive_too_large` | `RepositoryReleaseRejected` |
+| The ZIP has finished uploading | `package_asset_missing` | `RepositoryReleaseRejected` |
 | The SHA-256 is valid, if GitHub gives one | `digest_missing` | `RepositoryReleaseRejected` |
 | The tag leads to a 40-character commit | `response_invalid` | `ProviderRequestFailed` |
 
