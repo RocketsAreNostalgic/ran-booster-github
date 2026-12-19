@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "3a88ce171f87318f9541a2c97be1599e",
+    "content-hash": "dbd3a21b7bd8fe9bbd51232f43207bcd",
     "packages": [
         {
             "name": "ran/updater-support",

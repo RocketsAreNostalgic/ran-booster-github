@@ -224,8 +224,8 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			archive_api_version: 2,
 			extension: new ExtensionMetadata(
 				version: self::installed_version(),
-				homepage_url: 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider',
-				support_url: 'https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues',
+				homepage_url: 'https://github.com/RocketsAreNostalgic/ran-booster-github',
+				support_url: 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues',
 				short_label: 'GitHub',
 				icon_paths: array( self::GITHUB_ICON_PATH ),
 				icon_view_box: '0 0 16 16',
@@ -744,8 +744,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 *   tag: string,
 	 *   draft: bool,
 	 *   prerelease: bool,
-	 *   publication_immutable: ?bool,
-	 *   provenance_verified: ?bool,
+	 *   publication_immutable: bool,
 	 *   published_at: string,
 	 *   details_url: string,
 	 *   expected_asset_names: list<string>,
@@ -754,7 +753,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 	 * }
 	 */
 	private function format_listed_release( array $release, bool $asset_binding ): array {
-		$immutable   = is_bool( $release['immutable'] ?? null ) ? $release['immutable'] : null;
+		$immutable   = is_bool( $release['immutable'] ?? null ) && $release['immutable'];
 		$asset_names = array();
 		$zip_assets  = array();
 		if ( is_array( $release['assets'] ?? null ) && array_is_list( $release['assets'] ) ) {
@@ -781,9 +780,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				}
 			}
 		}
-		$effective_immutable = null === $immutable
-			? null
-			: ( $immutable && ( ! is_array( $single_asset ) || null !== $single_sha ) );
+		$effective_immutable = $immutable && ( ! is_array( $single_asset ) || null !== $single_sha );
 
 		$flags_valid = is_bool( $release['draft'] ?? null ) && is_bool( $release['prerelease'] ?? null );
 		$candidate   = array(
@@ -792,7 +789,6 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 			'draft'                 => is_bool( $release['draft'] ?? null ) ? $release['draft'] : false,
 			'prerelease'            => is_bool( $release['prerelease'] ?? null ) ? $release['prerelease'] : false,
 			'publication_immutable' => $effective_immutable,
-			'provenance_verified'   => $effective_immutable,
 			'published_at'          => is_string( $release['published_at'] ?? null ) ? $release['published_at'] : '',
 			'details_url'           => is_string( $release['html_url'] ?? null ) ? $release['html_url'] : '',
 			'expected_asset_names'  => array_slice( $asset_names, 0, 2 ),

@@ -14,7 +14,7 @@ test("release workflow is a thin pinned Profile A caller", () => {
   assert.match(workflow, /permissions: \{\}/);
   assert.match(workflow, /uses: RocketsAreNostalgic\/\.github\/\.github\/workflows\/release-profile-a\.yml@289352e08cdf10b15d07c4e1c890f385afc3d3f5/);
   assert.match(workflow, /expected-workflow-path: \.github\/workflows\/ci\.yml/);
-  assert.match(workflow, /release-pr-head: release-please--branches--main--components--ran\/booster-github-provider/);
+  assert.match(workflow, /release-pr-head: release-please--branches--main--components--rocketsarenostalgic\/booster-github/);
   assert.match(workflow, /actions: write/);
   assert.doesNotMatch(workflow, /release-publisher/);
   assert.doesNotMatch(workflow, /RAN_RELEASE_PUBLISHER_REPLAY/);
@@ -27,7 +27,7 @@ test("canonical CI authenticates shared exact-head candidate dispatch", () => {
   assert.match(ciWorkflow, /^\s*workflow_dispatch:/m);
   assert.match(ciWorkflow, /pull-requests: read/);
   assert.match(ciWorkflow, /Resolve exact Release Please PR for dispatch/);
-  assert.match(ciWorkflow, /expected_head='release-please--branches--main--components--ran\/booster-github-provider'/);
+  assert.match(ciWorkflow, /expected_head='release-please--branches--main--components--rocketsarenostalgic\/booster-github'/);
   assert.match(ciWorkflow, /\.user\.login == \$bot/);
   assert.match(ciWorkflow, /\.head\.sha == \$sha/);
   assert.match(ciWorkflow, /Expected exactly one canonical Release Please pull request for dispatch/);
@@ -37,7 +37,7 @@ test("canonical CI authenticates shared exact-head candidate dispatch", () => {
   assert.match(ciWorkflow, /steps\.dispatch-pr\.outputs\.title/);
   assert.match(
     ciWorkflow,
-    /RAN_RELEASE_PLEASE_PR: \$\{\{ github\.event_name == 'workflow_dispatch' \|\| \(github\.event_name == 'pull_request' && github\.event\.pull_request\.user\.login == 'github-actions\[bot\]' && github\.event\.pull_request\.base\.ref == 'main' && github\.event\.pull_request\.base\.repo\.full_name == github\.repository && github\.event\.pull_request\.head\.ref == 'release-please--branches--main--components--ran\/booster-github-provider' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) \}\}/,
+    /RAN_RELEASE_PLEASE_PR: \$\{\{ github\.event_name == 'workflow_dispatch' \|\| \(github\.event_name == 'pull_request' && github\.event\.pull_request\.user\.login == 'github-actions\[bot\]' && github\.event\.pull_request\.base\.ref == 'main' && github\.event\.pull_request\.base\.repo\.full_name == github\.repository && github\.event\.pull_request\.head\.ref == 'release-please--branches--main--components--rocketsarenostalgic\/booster-github' && github\.event\.pull_request\.head\.repo\.full_name == github\.repository\) \}\}/,
   );
   assert.match(ciWorkflow, /quality:\n\s+name: quality[\s\S]*needs:[\s\S]*- release-classification/);
 });

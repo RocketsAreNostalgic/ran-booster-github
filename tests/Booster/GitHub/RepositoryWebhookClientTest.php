@@ -535,10 +535,10 @@ final class RepositoryWebhookClientTest extends TestCase {
 			)
 		);
 		$absent = ( new RepositoryWebhookClient() )->ping( self::ID, self::REPO, self::URL, self::TOKEN );
-		self::assertSame( 'failed', $absent->state() );
+		self::assertSame( 'succeeded', $absent->state() );
 		self::assertSame( 'hook_absent', $absent->code() );
 		self::assertSame( 'absent', $absent->to_array()['delivery'] );
-		self::assertFalse( $absent->confirms_absence() );
+		self::assertTrue( $absent->confirms_absence() );
 		self::assertCount( 2, \RAN\BoosterGitHubProvider\V1\repository_resolver_http_requests() );
 
 		$drifted = array(

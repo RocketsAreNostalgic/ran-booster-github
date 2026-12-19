@@ -1,8 +1,8 @@
 # RAN Booster GitHub Provider
 
-> Requires Provider API 17 (`RepositoryReleaseSupport` + `RepositoryWebhookLifecycle` v4). CI pins Core (`a5ba4baa8e713b9dccb1eabd1157ab4d657573a5`, API 17 Strategy X certification) for the Provider API 17 / v4 contract definitions; in-plugin release-workflow assistance is retired in favour of Core's standalone tag-triggered workflow snippet (`RocketsAreNostalgic/ran-booster#1252`).
+> Requires Provider API 17 (`RepositoryReleaseSupport` + `RepositoryWebhookLifecycle` v4). CI pins Core (`47b8b421f3dd2058c01fe4396ddfced9365ced5c`, post-`#2160`) for the Provider API 17 / v4 contract definitions; in-plugin release-workflow assistance is retired in favour of Core's standalone tag-triggered workflow snippet (`RocketsAreNostalgic/ran-booster#1252`).
 
-`ran/booster-github-provider` is the first-party GitHub implementation for
+`rocketsarenostalgic/booster-github` is the first-party GitHub implementation for
 [RAN Booster](https://github.com/RocketsAreNostalgic/ran-booster). It is a
 **Composer library**, not an installable WordPress plugin. Ordinary Booster
 users install Booster, which pins and bundles an immutable Provider release in
@@ -24,7 +24,7 @@ not grant it a private host API or extra mutation authority.
 ## Versions and compatibility
 
 Published package versions are listed in
-[GitHub Releases](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/releases).
+[GitHub Releases](https://github.com/RocketsAreNostalgic/ran-booster-github/releases).
 This revision's Composer dependencies and host compatibility requirements are listed below.
 [Composer metadata](composer.json) declares PHP and package dependencies; the
 WordPress and Provider API requirements are host contracts, not Composer checks.
@@ -41,7 +41,7 @@ WordPress and Provider API requirements are host contracts, not Composer checks.
 The package version, `V1` PHP namespace, and outer Provider API are separate
 contracts. Do not infer host compatibility from matching version numbers.
 
-**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 17 / v4 contract definitions against Core (`a5ba4baa8e71`, API 17 Strategy X certification), as named in the `host-contract` job in [CI](.github/workflows/ci.yml). Earlier API 16 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
+**Use the Provider version bundled with your chosen Booster release.** CI qualifies the API 17 / v4 contract definitions against Core (`47b8b421f3dd`), as named in the `host-contract` job in [CI](.github/workflows/ci.yml). Earlier API 16 or webhook v3 hosts are not supported. Package analysis and unit tests do not substitute for installed-site or UI acceptance.
 
 This is prerelease software. Pin an immutable release and retain the consuming
 application's lockfile. Public contracts and prerelease persistence formats can
@@ -56,8 +56,8 @@ To inspect and validate a published package, choose its immutable tag from
 GitHub Releases and set `provider_tag` to that exact tag before running:
 
 ```bash
-git clone https://github.com/RocketsAreNostalgic/ran-booster-github-provider.git
-cd ran-booster-github-provider
+git clone https://github.com/RocketsAreNostalgic/ran-booster-github.git
+cd ran-booster-github
 git checkout --detach "${provider_tag:?Set provider_tag to an immutable published tag}"
 composer install --no-interaction --prefer-dist --no-progress
 composer check
@@ -162,7 +162,7 @@ authority.
 
 ## Support and contributing
 
-Report provider-specific defects in [this repository's issues](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues).
+Report provider-specific defects in [this repository's issues](https://github.com/RocketsAreNostalgic/ran-booster-github/issues).
 Host API, registry, custody, deployment and UI issues belong in
 [Booster's tracker](https://github.com/RocketsAreNostalgic/ran-booster/issues).
 Follow [SECURITY.md](SECURITY.md) for private vulnerability reporting and its
@@ -172,6 +172,18 @@ Maintainers should use [CONTRIBUTING.md](CONTRIBUTING.md) for quality commands,
 [RELEASING.md](RELEASING.md) for publication and trust requirements, and
 [AGENTS.md](AGENTS.md) for the repository engineering contract. The package is
 licensed under [GPL-2.0-or-later](LICENSE).
+
+## Legal and trademark notices
+
+Rockets Are Nostalgic™ and RAN Booster™ are trademarks of Rockets Are Nostalgic.
+The GPL lets you use, modify, and share this package, including its code and
+documentation, but it does not grant rights to use those names or our logos as
+the brand of your own version or to suggest affiliation or endorsement.
+
+GitHub and WordPress are trademarks of their respective owners. Rockets Are
+Nostalgic is independent and is not affiliated with, sponsored by, or endorsed
+by GitHub, Inc. or the WordPress Foundation. See [NOTICE.md](NOTICE.md) for
+third-party icon attribution and notices.
 
 ## Host failure reporting and contract boundaries
 

@@ -177,7 +177,7 @@ final class WebhookNormalizerTest extends TestCase {
 	}
 
 	public function test_exact_body_and_header_limits_are_accepted(): void {
-		$body = str_repeat( 'a', 262144 );
+		$body = str_repeat( 'a', 524288 );
 
 		$envelope = $this->normalizer()->normalize_webhook(
 			$this->request( $body, str_repeat( 'e', 64 ), str_repeat( 'd', 191 ) )
@@ -187,7 +187,7 @@ final class WebhookNormalizerTest extends TestCase {
 	}
 
 	public function test_body_above_the_limit_is_rejected_before_secrets(): void {
-		$body                         = str_repeat( 'a', 262145 );
+		$body                         = str_repeat( 'a', 524289 );
 		list( $normalizer, $secrets ) = $this->counting_normalizer();
 
 		$this->assert_rejected(

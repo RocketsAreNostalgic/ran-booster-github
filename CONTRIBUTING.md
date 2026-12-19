@@ -9,7 +9,7 @@ requests are hard for one person to check properly. AI tools can help, but a pul
 can also hide instructions meant to mislead them. It's safer for me to build the change
 myself, from your description.
 
-[Open an issue](https://github.com/RocketsAreNostalgic/ran-booster-github-provider/issues/new/choose) instead:
+[Open an issue](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/new/choose) instead:
 
 - **For a bug,** give us steps we can follow, what you expected, and what
   happened instead.
