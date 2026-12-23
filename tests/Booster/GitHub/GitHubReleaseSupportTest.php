@@ -206,6 +206,7 @@ final class GitHubReleaseSupportTest extends TestCase {
 		self::assertSame( 12345, $resolved['artifact_size'] );
 		self::assertSame( self::SHA256, $resolved['artifact_sha256'] );
 		self::assertTrue( $resolved['assurance_facts']['publication_immutable'] );
+		self::assertFalse( $resolved['assurance_facts']['provenance_verified'] );
 		self::assertTrue( $resolved['assurance_facts']['trusted_digest_source'] );
 		self::assertSame( 'https://api.github.com/repos/owner/example/releases/assets/501', $resolved['download']['url'] );
 		self::assertSame( array( 'https://api.github.com' ), $resolved['download']['allowed_origins'] );
