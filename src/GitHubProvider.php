@@ -547,7 +547,7 @@ final class GitHubProvider implements RepositoryProvider, RepositoryPathInspecto
 				'exact_commit_identity'         => true,
 				'exact_reacquisition_supported' => true,
 				'exact_release_identity'        => true,
-				'provenance_verified'           => $has_digest && $immutable,
+				'provenance_verified'           => false,
 				'publication_immutable'         => $has_digest && $immutable,
 				'repository_identity_stable'    => true,
 				'trusted_digest_source'         => $has_digest,
