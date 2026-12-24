@@ -120,7 +120,7 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: RocketsAreNostalgic/ran-booster-github-example
-          ref: c28c9919d4b18b9b810d1fa0d5b3863f1520e77b
+          ref: 155aa23334a43d0256d1f7591d319caecd1f64fb
           persist-credentials: false
           path: example
 

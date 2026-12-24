@@ -29,11 +29,14 @@ It runs on ordinary PRs, including draft PRs, main and the canonical release-PR
 dispatch. No package release or Example dependency-bump PR is needed first.
 
 Only the Example's source is pinned in CI. Its candidate preparation tool replaces
-the released Provider dependency in temporary Example and host assemblies with
-the exact package checkout, using Composer. Other dependencies remain locked.
-Both assemblies need matching Provider bytes because the Example rejects
-conflicting already-loaded copies. Core's source and repository remain unchanged.
-These temporary test assemblies are not published Core or Example releases.
+the released Provider dependency (and, during a vendor-rename transition, aligns
+the candidate's exact locked `rocketsarenostalgic/updater-support` version plus
+temporary host `autoload.php` and `runtime-packaging-policy.json` wiring) in
+temporary Example and host assemblies, using Composer. All other locked
+dependencies remain unchanged, and Core's `RAN/` runtime source and repository
+remain unchanged. Both assemblies need matching Provider bytes because the
+Example rejects conflicting already-loaded copies. These temporary test
+assemblies are not published Core or Example releases.
 
 The disposable WordPress test exercises GitHub release discovery and installation
 of that Example archive, then activates the Example, confirms it supplies GitHub,

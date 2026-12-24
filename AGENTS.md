@@ -51,7 +51,7 @@ that consumer-test setup.
 Both quality phases share one runner user and environment, so that script catches accidental
 drift and can't contain hostile code. No shared-recipe pin is required.
 
-For package conventions, prefer the closest maintained Booster support libraries as references: `rocketsarenostalgic/updater-support`, `ran/wp-branch-updater`, and `ran/wp-release-updater`. Use Booster and `ran-starter-plugin` for stronger transferable guarantees and repository ergonomics, but do not copy plugin-only runtime, archive or frontend machinery into this library without an applicable source/product requirement.
+For package conventions, prefer the closest maintained Booster support libraries as references: `rocketsarenostalgic/updater-support`, `rocketsarenostalgic/wp-branch-updater`, and `rocketsarenostalgic/wp-release-updater`. Use Booster and `ran-starter-plugin` for stronger transferable guarantees and repository ergonomics, but do not copy plugin-only runtime, archive or frontend machinery into this library without an applicable source/product requirement.
 
 The provider implementation has no maintained JavaScript, TypeScript, CSS or SCSS frontend source. Node **24.21.0** is intentionally present and required for the maintained release-control surface: workflow-contract and release-classification scripts/tests. Do not add pnpm, ESLint, Prettier or Stylelint merely for symmetry. If maintained frontend source is introduced later, reclassify the quality surface deliberately and adopt the applicable shared `@rocketsarenostalgic/quality-config` entry points at that time.
 
