@@ -38,8 +38,8 @@ if ( ! is_array( $require ) || '^8.3' !== ( $require['php'] ?? null ) ) {
 if ( array_key_exists( 'ran/booster', $require ) ) {
 	throw new RuntimeException( 'The provider package must not depend on the whole Booster plugin in production.' );
 }
-if ( '^1.0.0-beta.12' !== ( $require['ran/updater-support'] ?? null ) ) {
-	throw new RuntimeException( 'The shared repository-path dependency must retain the compatible Support beta.12 baseline.' );
+if ( '^1.0.0-beta.20' !== ( $require['rocketsarenostalgic/updater-support'] ?? null ) ) {
+	throw new RuntimeException( 'The shared updater-support dependency must retain the compatible rocketsarenostalgic/updater-support beta.20 baseline.' );
 }
 
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.

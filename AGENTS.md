@@ -33,7 +33,7 @@ The supported baseline follows the current Booster host: PHP 8.3+ and WordPress 
 
 Production package code must not depend on the whole `ran/booster` Composer package or import Booster private Admin/Internal/Logging/Secrets/Storage/WordPress implementation namespaces. Booster owns the provider contracts and host orchestration; this package implements the GitHub-specific side of those contracts. Test-only CI may check out an exact certified Booster revision to prove the host contract.
 
-The package may depend on explicit shared libraries where the dependency is genuinely host-neutral. `ran/updater-support` currently supplies the reviewed repository-relative path primitive. Core remains responsible for host policy and final release-artifact custody.
+The package may depend on explicit shared libraries where the dependency is genuinely host-neutral. `rocketsarenostalgic/updater-support` currently supplies the reviewed repository-relative path primitive. Core remains responsible for host policy and final release-artifact custody.
 
 ## RAN quality profile
 
@@ -51,7 +51,7 @@ that consumer-test setup.
 Both quality phases share one runner user and environment, so that script catches accidental
 drift and can't contain hostile code. No shared-recipe pin is required.
 
-For package conventions, prefer the closest maintained Booster support libraries as references: `ran/updater-support`, `ran/wp-branch-updater`, and `ran/wp-release-updater`. Use Booster and `ran-starter-plugin` for stronger transferable guarantees and repository ergonomics, but do not copy plugin-only runtime, archive or frontend machinery into this library without an applicable source/product requirement.
+For package conventions, prefer the closest maintained Booster support libraries as references: `rocketsarenostalgic/updater-support`, `ran/wp-branch-updater`, and `ran/wp-release-updater`. Use Booster and `ran-starter-plugin` for stronger transferable guarantees and repository ergonomics, but do not copy plugin-only runtime, archive or frontend machinery into this library without an applicable source/product requirement.
 
 The provider implementation has no maintained JavaScript, TypeScript, CSS or SCSS frontend source. Node **24.21.0** is intentionally present and required for the maintained release-control surface: workflow-contract and release-classification scripts/tests. Do not add pnpm, ESLint, Prettier or Stylelint merely for symmetry. If maintained frontend source is introduced later, reclassify the quality surface deliberately and adopt the applicable shared `@rocketsarenostalgic/quality-config` entry points at that time.
 
