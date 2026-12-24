@@ -116,11 +116,11 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
 
       - name: Check out Example consumer source
-        # Strategy X Provider API 17 + rocketsarenostalgic/booster-github prep branch ahead of next Booster beta publication.
+        # Strategy X Provider API 17 + rocketsarenostalgic/booster-github + rocketsarenostalgic/updater-support prep branch ahead of next Booster beta publication.
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: RocketsAreNostalgic/ran-booster-github-example
-          ref: 102c9d4fce097789b3e84c71f94acaaaff1608e4
+          ref: 2150fa18e74821d6c5a6f1889fe99456ca4fe293
           persist-credentials: false
           path: example
 

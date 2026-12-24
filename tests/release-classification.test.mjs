@@ -33,7 +33,7 @@ const releaseConfig = {
 const baseComposer = {
   require: {
     php: "^8.2",
-    "ran/updater-support": "0.1.0-beta.3",
+    "rocketsarenostalgic/updater-support": "0.1.0-beta.3",
   },
   "require-dev": { "phpstan/phpstan": "^2.1" },
 };
@@ -62,7 +62,7 @@ test("parses scoped and breaking Conventional Commit titles", () => {
 test("production requirement comparison ignores key order and require-dev", () => {
   assert.equal(productionRequirementsChanged(baseComposer, {
     ...baseComposer,
-    require: { "ran/updater-support": "0.1.0-beta.3", php: "^8.2" },
+    require: { "rocketsarenostalgic/updater-support": "0.1.0-beta.3", php: "^8.2" },
     "require-dev": { "phpstan/phpstan": "^3.0" },
   }), false);
   assert.equal(productionRequirementsChanged(baseComposer, {

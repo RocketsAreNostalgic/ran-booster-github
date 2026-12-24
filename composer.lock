@@ -4,23 +4,24 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "dbd3a21b7bd8fe9bbd51232f43207bcd",
+    "content-hash": "d6769df2644077a4895dceb3d129ed78",
     "packages": [
         {
-            "name": "ran/updater-support",
-            "version": "v1.0.0-beta.16",
+            "name": "rocketsarenostalgic/updater-support",
+            "version": "v1.0.0-beta.20",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa"
+                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
-                "reference": "67cd2d3e21db6179a30e358a3d9c6c61a43f70aa",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/b451d14f5b72d37aea3c98003eeed5c3b36567ba",
+                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba",
                 "shasum": ""
             },
             "require": {
+                "ext-hash": "*",
                 "php": "^8.2"
             },
             "require-dev": {
@@ -29,7 +30,12 @@
                 "phpcompatibility/phpcompatibility-wp": "3.0.0-alpha2",
                 "phpstan/phpstan": "^2.1",
                 "phpunit/phpunit": "^11.5",
-                "ran/coding-standards": "^1.0"
+                "rocketsarenostalgic/coding-standards": "^2.0"
+            },
+            "suggest": {
+                "ext-intl": "Lets ArchiveSafety::collision_key() handle non-ASCII paths that need Unicode normalization, such as combining accents.",
+                "ext-mbstring": "Needed by ArchiveSafety::collision_key() for non-ASCII paths.",
+                "ext-zip": "Required by ZipArchiveInspector to open, scan, and stream local ZIP archives."
             },
             "type": "library",
             "autoload": {
@@ -46,7 +52,7 @@
                     "@test"
                 ],
                 "validate:strict": [
-                    "composer validate --strict --no-check-publish"
+                    "composer validate --strict"
                 ],
                 "test:standards": [
                     "node --test tests/owned-methods.test.mjs"
@@ -109,13 +115,27 @@
             "license": [
                 "GPL-2.0-or-later"
             ],
+            "authors": [
+                {
+                    "name": "Rockets Are Nostalgic",
+                    "homepage": "https://github.com/RocketsAreNostalgic"
+                }
+            ],
             "description": "Shared contracts and utilities for RAN updater packages.",
+            "homepage": "https://github.com/RocketsAreNostalgic/ran-updater-support",
+            "keywords": [
+                "archive-safety",
+                "php",
+                "security",
+                "updater",
+                "wordpress"
+            ],
             "support": {
                 "issues": "https://github.com/RocketsAreNostalgic/ran-updater-support/issues",
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-18T00:38:55+00:00"
+            "time": "2026-12-23T19:04:02+00:00"
         }
     ],
     "packages-dev": [
@@ -2767,7 +2787,7 @@
         "phpcompatibility/php-compatibility": 15,
         "phpcompatibility/phpcompatibility-paragonie": 15,
         "phpcompatibility/phpcompatibility-wp": 15,
-        "ran/updater-support": 10
+        "rocketsarenostalgic/updater-support": 10
     },
     "prefer-stable": false,
     "prefer-lowest": false,
