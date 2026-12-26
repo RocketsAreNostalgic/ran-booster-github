@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.0.0-beta.41](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.40...v1.0.0-beta.41) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** migrate to rocketsarenostalgic/updater-support ([#215](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/215)) ([f38fc2a](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/f38fc2a730317ef26a6293c3bc0259babc53722e))
+* **provider:** harden tokens, HTTP reasons, and 304 guard ([#207](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/207)) ([1b9cec0](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/1b9cec08e71366e6e8ed17b39d43e795ad817dd8))
+* **releases:** report provenance_verified false until attested ([#214](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/214)) ([9501968](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/950196829db605cd5393005f35e0bf8ce6fe75e9))
+
 ## [1.0.0-beta.40](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.39...v1.0.0-beta.40) (2026-12-19)
 
 
