@@ -71,10 +71,12 @@ The implementation consumes Booster-owned provider contracts, so implementation 
 ```sh
 export RAN_BOOSTER_CORE_PATH=/path/to/ran-booster
 # Match the certified host revision pinned in .github/workflows/ci.yml.
-composer check:host
+test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = \
+  "$(sed -n 's/^ *RAN_BOOSTER_HOST_SHA: \([0-9a-f]\{40\}\)$/\1/p' .github/workflows/ci.yml | sort -u)" &&
+  composer check:host
 ```
 
-`composer test` aggregates the host-independent foundation and release-control tests. `composer check:host` aggregates `test:host-contract`, `analyze` and `test:implementation`; the focused commands remain available.
+`composer test` aggregates the host-independent foundation and release-control tests. `composer check:host` aggregates `test:host-contract`, `analyze`, `test:analysis-coverage`, and `test:implementation`; the focused commands remain available.
 
 CI pins and verifies the certified Booster revision before running those host-backed gates, separately verifies the host contract, validates mutable PR release classification, and exposes one terminal `quality` fan-in. Do not make the host-independent `composer check` gate depend implicitly on an unverified local Booster checkout.
 
@@ -150,6 +152,6 @@ variables, functions, classes, methods and constants remain checked. The remaini
 cohorts use occurrence-local allowances, with actual-fixture outside controls.
 Both WPCS `MethodNameInvalid` and `RANOwnedMethods` remain active. The guard rejects lower severity, narrowed
 checker arguments, rule include/exclude patterns, command-only selectors and
-changed prefix properties. These changes
-are candidates for independent review; passing checks do not establish exception
-acceptance or permission to merge.
+changed prefix properties. Exception and suppression-guard changes require
+independent review; passing checks do not establish exception acceptance or
+permission to merge.
