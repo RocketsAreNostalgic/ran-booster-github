@@ -70,17 +70,15 @@ The implementation consumes Booster-owned provider contracts, so implementation 
 
 ```sh
 export RAN_BOOSTER_CORE_PATH=/path/to/ran-booster
-# Match the certified host pinned in .github/workflows/ci.yml.
-test "$(git -C "$RAN_BOOSTER_CORE_PATH" rev-parse HEAD)" = 47b8b421f3dd2058c01fe4396ddfced9365ced5c &&
-  composer check:host
+# Match the certified host revision pinned in .github/workflows/ci.yml.
+composer check:host
 ```
 
 `composer test` aggregates the host-independent foundation and release-control tests. `composer check:host` aggregates `test:host-contract`, `analyze` and `test:implementation`; the focused commands remain available.
 
 CI pins and verifies the certified Booster revision before running those host-backed gates, separately verifies the host contract, validates mutable PR release classification, and exposes one terminal `quality` fan-in. Do not make the host-independent `composer check` gate depend implicitly on an unverified local Booster checkout.
 
-The certified host is Core revision
-`47b8b421f3dd2058c01fe4396ddfced9365ced5c` (post-`#2160`), with Provider API 17 and `RepositoryWebhookLifecycle` v4.
+The certified host revision pinned in `.github/workflows/ci.yml` provides Provider API 17 and `RepositoryWebhookLifecycle` v4.
 PHPStan blocks at level 8 over both default-inclusive production and development profiles.
 The original production profile keeps test declarations isolated; the complementary
 development profile discovers the root and excludes only src (analyzed by production),
@@ -101,9 +99,24 @@ The canonical `CI` supports input-free `workflow_dispatch` solely so shared Prof
 
 Do not manually create/move release tags, bypass failed release checks, or reintroduce repository-local publisher/replay/lifecycle state. See `RELEASING.md`.
 
+## Pre-implementation LoC budget gate
+
+Before coding any PR projected to exceed **`+100` net production NCLOC** (or **`+400` net test
+NCLOC**), **any `perf` change exceeding `+50` net production NCLOC**, or **any work that would
+exceed an already-approved feature budget**, stop and obtain explicit maintainer sign-off with
+receipts: exact projected prod/test NCLOC delta, why simplifying existing code cannot solve it,
+and — for `perf` — a measured before/after benchmark on a representative production setup (e.g.
+warm OPcache, not cold-only micro-cases) proving the gain justifies the complexity. Lightweight
+spikes and prototypes used to size the change or gather these receipts are allowed before
+sign-off; do not open the implementation PR from them until it is given. Once a feature's
+projected budget is approved, proceed without re-gating unless implementation exceeds it. Adding
+`0` new concrete types never exempts net growth poured into existing files.
+
 ## Agent/tooling boundary
 
 Do not invoke Blacksmith [code]smith or Autofix/AI-agent features. Blacksmith may be used only as ordinary GitHub Actions runner infrastructure when a reviewed workflow selects it. Diagnose CI from GitHub Actions evidence directly.
+
+AI tools are tools, not authors: never add Co-Authored-By, Generated with, or any AI/model/agent attribution to commits, PRs, issues, reviews, release notes, or docs.
 
 Production analysis starts at the repository root. Reviewed root fixture roles
 (`tests/Booster`, `tests/Support`, `tests/fixtures`, host-contract and discovery
@@ -135,13 +148,7 @@ Every block disable is rejected. Existing host-fixture global identities and
 process-local CLI gate variables retain only occurrence-local allowances; new
 variables, functions, classes, methods and constants remain checked. The remaining filesystem/bootstrap, public-artifact and JSON fixture
 cohorts use occurrence-local allowances, with actual-fixture outside controls.
-Removing the prior spans exposed 12 structural/foreign-function/JSON diagnostics
-and 142 global-variable diagnostics; these are exposure counts, not defect counts.
-Fixture executable tokens remain unchanged. The coverage helper changes only its
-three existing exact annotation fingerprints to include the new inline PHPCS
-comments; it does not relax the accepted PHPStan annotation identities.
-The redundant MethodNameInvalid severity-zero override is removed: both WPCS and
-RANOwnedMethods now remain active. The guard rejects lower severity, narrowed
+Both WPCS `MethodNameInvalid` and `RANOwnedMethods` remain active. The guard rejects lower severity, narrowed
 checker arguments, rule include/exclude patterns, command-only selectors and
 changed prefix properties. These changes
 are candidates for independent review; passing checks do not establish exception
