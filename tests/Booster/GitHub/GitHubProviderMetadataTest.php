@@ -42,14 +42,11 @@ final class GitHubProviderMetadataTest extends TestCase {
 		self::assertInstanceOf( ExtensionMetadata::class, $extension );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github', $extension->homepage_url );
 		self::assertSame( 'https://github.com/RocketsAreNostalgic/ran-booster-github/issues', $extension->support_url );
-		self::assertSame( 'GitHub', $extension->short_label );
-		self::assertSame( '0 0 16 16', $extension->icon_view_box );
-		self::assertIsArray( $extension->icon_paths );
-		self::assertCount( 1, $extension->icon_paths );
-		self::assertIsString( $extension->icon_paths[0] );
-		self::assertStringStartsWith( 'M8 0c4.42 0 8 3.58 8 8', $extension->icon_paths[0] );
-		self::assertSame( '#24292f', $extension->primary_color );
-		self::assertSame( '#57606a', $extension->secondary_color );
+		self::assertNull( $extension->short_label );
+		self::assertNull( $extension->icon_paths );
+		self::assertSame( '0 0 24 24', $extension->icon_view_box );
+		self::assertSame( '#1f2328', $extension->primary_color );
+		self::assertSame( '#526576', $extension->secondary_color );
 		self::assertSame( GitHubProvider::PACKAGE_VERSION, $extension->version );
 
 		self::assertNotNull( $setup );
