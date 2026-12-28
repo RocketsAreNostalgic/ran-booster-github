@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.42](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.41...v1.0.0-beta.42) (2026-12-28)
+
+
+### Bug Fixes
+
+* **branding:** remove mark-github logo and update palette ([#218](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/218)) ([f0ae908](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/f0ae90836861c072917e4f1cd83c768111aad29e))
+
 ## [1.0.0-beta.41](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.40...v1.0.0-beta.41) (2026-12-24)
 
 
