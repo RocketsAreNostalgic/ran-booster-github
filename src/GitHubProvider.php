@@ -63,7 +63,7 @@ use RuntimeException;
  */
 final class GitHubProvider implements RepositoryProvider, RepositoryPathInspector, CredentialValidator, RepositoryBrowserContract, RepositoryBranchLister, WebhookNormalizerContract, ProviderCredentialPolicySupplier, RepositoryWebhookLifecycle, RepositoryReleaseSupport {
 	/** Release-Please-managed package version surfaced in ExtensionMetadata without Composer runtime. */
-	public const PACKAGE_VERSION = '1.0.0-beta.41'; // x-release-please-version
+	public const PACKAGE_VERSION = '1.0.0-beta.42'; // x-release-please-version
 
 	private const RELEASE_LIST_MAX_PAGES   = 2;
 	private const RELEASE_LIST_PAGE_SIZE   = 20;
