@@ -1,3 +1,5 @@
+![RAN Booster GitHub Provider — First-party GitHub provider implementation for RAN Booster.](docs/assets/banner-1544x500.png)
+
 # RAN Booster GitHub Provider
 
 **Overview** · Rockets Are Nostalgic
