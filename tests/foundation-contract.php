@@ -55,7 +55,7 @@ $required_dev_dependencies = array(
 	'phpcompatibility/phpcompatibility-paragonie',
 	'phpcompatibility/phpcompatibility-wp',
 	'phpstan/phpstan',
-	'ran/coding-standards',
+	'rocketsarenostalgic/coding-standards',
 	'szepeviktor/phpstan-wordpress',
 );
 // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- Retain this process-local CLI gate binding; this script never enters the WordPress runtime.

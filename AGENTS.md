@@ -56,7 +56,7 @@ machinery into this library. There is no maintained JS/TS/CSS frontend source; N
 required solely for release-control and classification scripts/tests (do not add pnpm, ESLint,
 Prettier, or Stylelint merely for symmetry).
 
-PHP quality derives from `ran/coding-standards` through `RANWordPressLibrary`, with support range,
+PHP quality derives from `rocketsarenostalgic/coding-standards` through `RANWordPressLibrary`, with support range,
 namespace/prefix, and extraction-specific exceptions kept local. The ordinary host-independent
 local gate requires PHP 8.3+ with Composer and Node 24.21.0:
 
