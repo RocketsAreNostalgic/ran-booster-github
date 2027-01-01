@@ -8,19 +8,20 @@
     "packages": [
         {
             "name": "rocketsarenostalgic/updater-support",
-            "version": "v1.0.0-beta.20",
+            "version": "v1.0.0-beta.23",
             "source": {
                 "type": "git",
                 "url": "https://github.com/RocketsAreNostalgic/ran-updater-support.git",
-                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba"
+                "reference": "ac684965aced07cc5e2d4c27a591fbc7d70bd22f"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/b451d14f5b72d37aea3c98003eeed5c3b36567ba",
-                "reference": "b451d14f5b72d37aea3c98003eeed5c3b36567ba",
+                "url": "https://api.github.com/repos/RocketsAreNostalgic/ran-updater-support/zipball/ac684965aced07cc5e2d4c27a591fbc7d70bd22f",
+                "reference": "ac684965aced07cc5e2d4c27a591fbc7d70bd22f",
                 "shasum": ""
             },
             "require": {
+                "ext-filter": "*",
                 "ext-hash": "*",
                 "php": "^8.2"
             },
@@ -135,7 +136,7 @@
                 "security": "https://github.com/RocketsAreNostalgic/ran-updater-support/security/advisories/new",
                 "source": "https://github.com/RocketsAreNostalgic/ran-updater-support"
             },
-            "time": "2026-12-23T19:04:02+00:00"
+            "time": "2026-12-27T21:38:08+00:00"
         }
     ],
     "packages-dev": [
@@ -2620,16 +2621,16 @@
         },
         {
             "name": "szepeviktor/phpstan-wordpress",
-            "version": "v2.0.5",
+            "version": "v2.0.6",
             "source": {
                 "type": "git",
                 "url": "https://github.com/szepeviktor/phpstan-wordpress.git",
-                "reference": "44fe496f0e7cae2c11301ddab64077de420321ff"
+                "reference": "85b0d6e3457f3a8aeca93ee275666947d4782bb0"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/szepeviktor/phpstan-wordpress/zipball/44fe496f0e7cae2c11301ddab64077de420321ff",
-                "reference": "44fe496f0e7cae2c11301ddab64077de420321ff",
+                "url": "https://api.github.com/repos/szepeviktor/phpstan-wordpress/zipball/85b0d6e3457f3a8aeca93ee275666947d4782bb0",
+                "reference": "85b0d6e3457f3a8aeca93ee275666947d4782bb0",
                 "shasum": ""
             },
             "require": {
@@ -2677,9 +2678,9 @@
             ],
             "support": {
                 "issues": "https://github.com/szepeviktor/phpstan-wordpress/issues",
-                "source": "https://github.com/szepeviktor/phpstan-wordpress/tree/v2.0.5"
+                "source": "https://github.com/szepeviktor/phpstan-wordpress/tree/v2.0.6"
             },
-            "time": "2026-11-01T16:23:28+00:00"
+            "time": "2026-12-27T22:58:59+00:00"
         },
         {
             "name": "theseer/tokenizer",
