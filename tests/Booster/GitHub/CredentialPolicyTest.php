@@ -126,10 +126,18 @@ final class CredentialPolicyTest extends TestCase {
 
 	public function test_credential_kinds_list_fine_grained_before_classic_and_declare_only_gh_token_constant(): void {
 		$policy = new CredentialPolicy();
+		$kinds  = CredentialPolicy::credential_kinds();
 
 		self::assertSame(
 			array( 'fine-grained', 'classic' ),
-			array_map( static fn ( $kind ): string => $kind->code, CredentialPolicy::credential_kinds() )
+			array_map( static fn ( $kind ): string => $kind->code, $kinds )
+		);
+		self::assertCount( 2, $kinds );
+		self::assertCount( 1, $kinds[0]->fields );
+		self::assertSame( 'owner', $kinds[0]->fields[0]->key );
+		self::assertSame(
+			'The GitHub username or organization selected as the token’s resource owner when you created it (not an email address). Booster uses this to label and filter credentials by scope; it is not sent to GitHub for authentication.',
+			$kinds[0]->fields[0]->description
 		);
 		self::assertSame( array( 'RAN_BOOSTER_GH_TOKEN' ), $policy->get_constant_names() );
 	}
