@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0-beta.43](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.42...v1.0.0-beta.43) (2027-01-02)
+
+
+### Bug Fixes
+
+* **credentials:** clarify resource owner help copy ([#225](https://github.com/RocketsAreNostalgic/ran-booster-github/issues/225)) ([f61062f](https://github.com/RocketsAreNostalgic/ran-booster-github/commit/f61062fd99c31ed03e74962964bd254f6500630c))
+
 ## [1.0.0-beta.42](https://github.com/RocketsAreNostalgic/ran-booster-github/compare/v1.0.0-beta.41...v1.0.0-beta.42) (2026-12-28)
 
 
